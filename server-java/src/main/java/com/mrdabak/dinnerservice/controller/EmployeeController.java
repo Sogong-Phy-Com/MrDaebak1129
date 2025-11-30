@@ -475,4 +475,230 @@ public class EmployeeController {
             return ResponseEntity.status(500).body(Map.of("error", "스케줄 조회 중 오류가 발생했습니다: " + e.getMessage()));
         }
     }
+
+    /**
+     * 조리 시작: 승인 완료 → 조리 중
+     * 전제 조건: adminApprovalStatus == "APPROVED" && status == "pending"
+     * 권한: 조리 담당 직원 (employeeType == "cooking" 또는 COOKING 작업 할당)
+     * 액션: status → "cooking", 재고 차감
+     */
+    @PostMapping("/orders/{orderId}/start-cooking")
+    public ResponseEntity<?> startCooking(@PathVariable Long orderId, Authentication authentication) {
+        try {
+            if (orderId == null) {
+                return ResponseEntity.badRequest().body(Map.of("error", "주문 ID는 필수입니다."));
+            }
+
+            if (authentication == null || authentication.getName() == null) {
+                return ResponseEntity.status(401).body(Map.of("error", "인증이 필요합니다."));
+            }
+
+            Long employeeId = Long.parseLong(authentication.getName());
+            Order order = orderRepository.findById(orderId)
+                    .orElseThrow(() -> new RuntimeException("주문을 찾을 수 없습니다: " + orderId));
+
+            // 전제 조건 검증: 승인 완료 상태여야 함
+            if (!"APPROVED".equalsIgnoreCase(order.getAdminApprovalStatus())) {
+                return ResponseEntity.badRequest().body(Map.of("error", "관리자 승인 완료된 주문만 조리를 시작할 수 있습니다. (현재 상태: " + order.getAdminApprovalStatus() + ")"));
+            }
+            if (!"pending".equalsIgnoreCase(order.getStatus())) {
+                return ResponseEntity.badRequest().body(Map.of("error", "주문 접수 상태의 주문만 조리를 시작할 수 있습니다. (현재 상태: " + order.getStatus() + ")"));
+            }
+
+            // 권한 검증: 조리 담당 직원인지 확인
+            User employee = userRepository.findById(employeeId)
+                    .orElseThrow(() -> new RuntimeException("직원을 찾을 수 없습니다."));
+            
+            // 주문의 배달 시간에서 날짜 추출
+            LocalDate orderDate = null;
+            try {
+                LocalDateTime deliveryDateTime = LocalDateTime.parse(order.getDeliveryTime(), DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+                orderDate = deliveryDateTime.toLocalDate();
+            } catch (Exception e) {
+                try {
+                    orderDate = LocalDate.parse(order.getDeliveryTime().split("T")[0]);
+                } catch (Exception e2) {
+                    return ResponseEntity.status(400).body(Map.of("error", "주문의 배달 시간 형식이 올바르지 않습니다."));
+                }
+            }
+            
+            List<EmployeeWorkAssignment> assignments = employeeWorkAssignmentRepository.findByEmployeeIdAndWorkDate(employeeId, orderDate);
+            boolean hasCookingAssignment = assignments.stream()
+                .anyMatch(a -> "COOKING".equalsIgnoreCase(a.getTaskType()));
+            
+            // 조리 담당 직원이 아니면 에러
+            if (!hasCookingAssignment && !"cooking".equalsIgnoreCase(employee.getEmployeeType())) {
+                return ResponseEntity.status(403).body(Map.of("error", "조리 담당 직원만 조리를 시작할 수 있습니다."));
+            }
+
+            // 재고 차감 (트랜잭션 내에서 처리)
+            try {
+                inventoryService.consumeReservationsForOrder(orderId);
+            } catch (Exception e) {
+                return ResponseEntity.status(500).body(Map.of("error", "재고 차감 처리 중 오류가 발생했습니다: " + e.getMessage()));
+            }
+
+            // 상태 변경
+            order.setStatus("cooking");
+            order.setCookingEmployeeId(employeeId);
+            orderRepository.save(order);
+
+            return ResponseEntity.ok(Map.of(
+                    "message", "조리가 시작되었습니다. 재고가 차감되었습니다.",
+                    "status", "cooking",
+                    "order", order
+            ));
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.status(500).body(Map.of("error", "조리 시작 처리 중 오류가 발생했습니다: " + e.getMessage()));
+        }
+    }
+
+    /**
+     * 배달 시작: 조리 중 → 배달 중
+     * 전제 조건: status == "cooking"
+     * 권한: 배달 담당 직원 (employeeType == "delivery" 또는 DELIVERY 작업 할당)
+     * 액션: status → "out_for_delivery", 재고 차감 없음
+     */
+    @PostMapping("/orders/{orderId}/start-delivery")
+    public ResponseEntity<?> startDelivery(@PathVariable Long orderId, Authentication authentication) {
+        try {
+            if (orderId == null) {
+                return ResponseEntity.badRequest().body(Map.of("error", "주문 ID는 필수입니다."));
+            }
+
+            if (authentication == null || authentication.getName() == null) {
+                return ResponseEntity.status(401).body(Map.of("error", "인증이 필요합니다."));
+            }
+
+            Long employeeId = Long.parseLong(authentication.getName());
+            Order order = orderRepository.findById(orderId)
+                    .orElseThrow(() -> new RuntimeException("주문을 찾을 수 없습니다: " + orderId));
+
+            // 전제 조건 검증: 조리 중 상태여야 함
+            if (!"cooking".equalsIgnoreCase(order.getStatus())) {
+                return ResponseEntity.badRequest().body(Map.of("error", "조리 중인 주문만 배달을 시작할 수 있습니다. (현재 상태: " + order.getStatus() + ")"));
+            }
+
+            // 권한 검증: 배달 담당 직원인지 확인
+            User employee = userRepository.findById(employeeId)
+                    .orElseThrow(() -> new RuntimeException("직원을 찾을 수 없습니다."));
+            
+            // 주문의 배달 시간에서 날짜 추출
+            LocalDate orderDate = null;
+            try {
+                LocalDateTime deliveryDateTime = LocalDateTime.parse(order.getDeliveryTime(), DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+                orderDate = deliveryDateTime.toLocalDate();
+            } catch (Exception e) {
+                try {
+                    orderDate = LocalDate.parse(order.getDeliveryTime().split("T")[0]);
+                } catch (Exception e2) {
+                    return ResponseEntity.status(400).body(Map.of("error", "주문의 배달 시간 형식이 올바르지 않습니다."));
+                }
+            }
+            
+            List<EmployeeWorkAssignment> assignments = employeeWorkAssignmentRepository.findByEmployeeIdAndWorkDate(employeeId, orderDate);
+            boolean hasDeliveryAssignment = assignments.stream()
+                .anyMatch(a -> "DELIVERY".equalsIgnoreCase(a.getTaskType()));
+            
+            // 배달 담당 직원이 아니면 에러
+            if (!hasDeliveryAssignment && !"delivery".equalsIgnoreCase(employee.getEmployeeType())) {
+                return ResponseEntity.status(403).body(Map.of("error", "배달 담당 직원만 배달을 시작할 수 있습니다."));
+            }
+
+            // 상태 변경 (재고 차감 없음)
+            order.setStatus("out_for_delivery");
+            order.setDeliveryEmployeeId(employeeId);
+            orderRepository.save(order);
+
+            return ResponseEntity.ok(Map.of(
+                    "message", "배달이 시작되었습니다.",
+                    "status", "out_for_delivery",
+                    "order", order
+            ));
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.status(500).body(Map.of("error", "배달 시작 처리 중 오류가 발생했습니다: " + e.getMessage()));
+        }
+    }
+
+    /**
+     * 배달 완료: 배달 중 → 배달 완료
+     * 전제 조건: status == "out_for_delivery"
+     * 권한: 조리원 또는 배달 담당 직원 (요구사항에 따라 조리원이 배달 완료를 누르는 것으로 명시됨)
+     * 액션: status → "delivered", 재고 차감 없음
+     */
+    @PostMapping("/orders/{orderId}/complete-delivery")
+    public ResponseEntity<?> completeDelivery(@PathVariable Long orderId, Authentication authentication) {
+        try {
+            if (orderId == null) {
+                return ResponseEntity.badRequest().body(Map.of("error", "주문 ID는 필수입니다."));
+            }
+
+            if (authentication == null || authentication.getName() == null) {
+                return ResponseEntity.status(401).body(Map.of("error", "인증이 필요합니다."));
+            }
+
+            Long employeeId = Long.parseLong(authentication.getName());
+            Order order = orderRepository.findById(orderId)
+                    .orElseThrow(() -> new RuntimeException("주문을 찾을 수 없습니다: " + orderId));
+
+            // 전제 조건 검증: 배달 중 상태여야 함
+            if (!"out_for_delivery".equalsIgnoreCase(order.getStatus())) {
+                return ResponseEntity.badRequest().body(Map.of("error", "배달 중인 주문만 배달 완료 처리할 수 있습니다. (현재 상태: " + order.getStatus() + ")"));
+            }
+
+            // 권한 검증: 조리원 또는 배달 담당 직원
+            User employee = userRepository.findById(employeeId)
+                    .orElseThrow(() -> new RuntimeException("직원을 찾을 수 없습니다."));
+            
+            // 주문의 배달 시간에서 날짜 추출
+            LocalDate orderDate = null;
+            try {
+                LocalDateTime deliveryDateTime = LocalDateTime.parse(order.getDeliveryTime(), DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+                orderDate = deliveryDateTime.toLocalDate();
+            } catch (Exception e) {
+                try {
+                    orderDate = LocalDate.parse(order.getDeliveryTime().split("T")[0]);
+                } catch (Exception e2) {
+                    return ResponseEntity.status(400).body(Map.of("error", "주문의 배달 시간 형식이 올바르지 않습니다."));
+                }
+            }
+            
+            List<EmployeeWorkAssignment> assignments = employeeWorkAssignmentRepository.findByEmployeeIdAndWorkDate(employeeId, orderDate);
+            boolean hasCookingAssignment = assignments.stream()
+                .anyMatch(a -> "COOKING".equalsIgnoreCase(a.getTaskType()));
+            boolean hasDeliveryAssignment = assignments.stream()
+                .anyMatch(a -> "DELIVERY".equalsIgnoreCase(a.getTaskType()));
+            
+            // 조리원 또는 배달 담당 직원이 아니면 에러
+            if (!hasCookingAssignment && !hasDeliveryAssignment && 
+                !"cooking".equalsIgnoreCase(employee.getEmployeeType()) && 
+                !"delivery".equalsIgnoreCase(employee.getEmployeeType())) {
+                return ResponseEntity.status(403).body(Map.of("error", "조리원 또는 배달 담당 직원만 배달 완료를 처리할 수 있습니다."));
+            }
+
+            // 상태 변경 (재고 차감 없음)
+            try {
+                orderService.markOrderAsDelivered(orderId);
+                return ResponseEntity.ok(Map.of(
+                        "message", "배달이 완료되었습니다.",
+                        "status", "delivered",
+                        "order", orderRepository.findById(orderId).orElse(order)
+                ));
+            } catch (IllegalArgumentException e) {
+                return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+            } catch (RuntimeException e) {
+                return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+            } catch (Exception e) {
+                return ResponseEntity.status(500).body(Map.of("error", "배달 완료 처리 중 오류가 발생했습니다: " + e.getMessage()));
+            }
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.status(500).body(Map.of("error", "배달 완료 처리 중 오류가 발생했습니다: " + e.getMessage()));
+        }
+    }
 }

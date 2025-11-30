@@ -17,6 +17,16 @@
 - **주문 내역 조회**: 이전 주문 목록 최신순으로 조회
 - **단골 고객 할인**: 재주문 시 10% 자동 할인
 
+### 예약 변경 및 재승인 (2025-11 추가)
+- **승인 완료 예약 수정 요청**: 배달 1일 전 00:00 이전까지 고객이 메뉴/인원/스타일을 변경 요청할 수 있습니다.
+- **변경 수수료 로직**: 배달 3~1일 전에는 30,000원 변경 수수료가 자동 부과되며, 배달 1일 전 이후에는 변경이 차단됩니다.
+- **차액 결제/환불 자동 처리**: 관리자 승인 시 추가 금액은 재결제하고 금액이 줄어들면 환불을 시도합니다.
+- **재고 검증**: 기존 예약 재고를 반납한 것으로 가정하고 증감분만 검증하여 부족 재고를 고객에게 안내합니다.
+- **관리자 재승인**: 요청 상태(REQUESTED, PAYMENT_FAILED 등)를 확인하고 승인/거절하며 결제 실패 시 재시도할 수 있습니다.
+- **주요 API**
+  - 고객: `POST /api/reservations/{reservationId}/change-requests`, `GET /api/reservations/{reservationId}/change-requests`, `GET /api/change-requests/{id}`
+  - 관리자: `GET /api/admin/change-requests`, `POST /api/admin/change-requests/{id}/approve`, `POST /api/admin/change-requests/{id}/reject`
+
 ### 직원 기능
 - **주문 관리**: 모든 주문 상태 확인 및 관리
 - **상태 업데이트**: 주문 상태 변경 (대기 → 조리 → 준비 완료 → 배달 중 → 배달 완료)

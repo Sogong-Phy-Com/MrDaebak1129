@@ -6,12 +6,14 @@ import com.mrdabak.dinnerservice.model.*;
 import com.mrdabak.dinnerservice.repository.*;
 import com.mrdabak.dinnerservice.repository.order.OrderRepository;
 import com.mrdabak.dinnerservice.repository.order.OrderItemRepository;
+import com.mrdabak.dinnerservice.util.DeliveryTimeUtils;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
 
@@ -25,11 +27,13 @@ public class OrderService {
     private final InventoryService inventoryService;
     private final DeliverySchedulingService deliverySchedulingService;
     private final UserRepository userRepository;
+    private final TransactionTemplate orderTxTemplate;
 
     public OrderService(OrderRepository orderRepository, OrderItemRepository orderItemRepository,
                        DinnerTypeRepository dinnerTypeRepository, MenuItemRepository menuItemRepository,
                        InventoryService inventoryService, DeliverySchedulingService deliverySchedulingService,
-                       UserRepository userRepository) {
+                       UserRepository userRepository,
+                       @Qualifier("orderTransactionManager") PlatformTransactionManager orderTransactionManager) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
         this.dinnerTypeRepository = dinnerTypeRepository;
@@ -37,6 +41,7 @@ public class OrderService {
         this.inventoryService = inventoryService;
         this.deliverySchedulingService = deliverySchedulingService;
         this.userRepository = userRepository;
+        this.orderTxTemplate = new TransactionTemplate(orderTransactionManager);
     }
 
     public Order createOrder(Long userId, OrderRequest request) {
@@ -45,8 +50,10 @@ public class OrderService {
         long baseDelay = 100; // Start with 100ms
         
         while (retryCount < maxRetries) {
+            int attempt = retryCount + 1;
+            System.out.println("[OrderService] createOrder attempt " + attempt + "/" + maxRetries + " for user " + userId);
             try {
-                return createOrderWithTransaction(userId, request);
+                return orderTxTemplate.execute(status -> createOrderInternal(userId, request));
             } catch (Exception e) {
                 String errorMessage = e.getMessage() != null ? e.getMessage().toLowerCase() : "";
                 String causeMessage = "";
@@ -84,12 +91,6 @@ public class OrderService {
         }
         throw new RuntimeException("Failed to create order after " + maxRetries + " retries");
     }
-    
-    @Transactional(transactionManager = "orderTransactionManager", rollbackFor = Exception.class)
-    private Order createOrderWithTransaction(Long userId, OrderRequest request) {
-        return createOrderInternal(userId, request);
-    }
-    
     private Order createOrderInternal(Long userId, OrderRequest request) {
         // Validate input
         if (request.getDeliveryAddress() == null || request.getDeliveryAddress().trim().isEmpty()) {
@@ -111,7 +112,7 @@ public class OrderService {
             throw new RuntimeException("샴페인 축제 디너는 그랜드 또는 디럭스 스타일만 주문 가능합니다.");
         }
 
-        LocalDateTime deliveryDateTime = parseDeliveryTime(request.getDeliveryTime());
+        LocalDateTime deliveryDateTime = DeliveryTimeUtils.parseDeliveryTime(request.getDeliveryTime());
 
         // Calculate price
         Map<String, Double> styleMultipliers = Map.of(
@@ -214,29 +215,7 @@ public class OrderService {
             orderItemRepository.save(orderItem);
         }
 
-        boolean inventoryCommitted = false;
-        try {
-            inventoryService.commitReservations(savedOrder.getId(), inventoryPlan);
-            inventoryCommitted = true;
-            // 주문 생성 시 자동 배달 스케줄 할당 제거 - 관리자가 나중에 할당하도록 함
-            // deliverySchedulingService.commitAssignment(savedOrder.getId(), assignmentPlan);
-        } catch (RuntimeException e) {
-            // Rollback in reverse order
-            try {
-                if (inventoryCommitted) {
-                    inventoryService.releaseReservationsForOrder(savedOrder.getId());
-                }
-            } catch (Exception rollbackEx) {
-                System.err.println("[OrderService] Failed to rollback inventory: " + rollbackEx.getMessage());
-            }
-            try {
-                orderItemRepository.deleteByOrderId(savedOrder.getId());
-                orderRepository.deleteById(savedOrder.getId());
-            } catch (Exception rollbackEx) {
-                System.err.println("[OrderService] Failed to rollback order: " + rollbackEx.getMessage());
-            }
-            throw new RuntimeException("주문 생성에 실패했습니다: " + e.getMessage(), e);
-        }
+        inventoryService.commitReservations(savedOrder.getId(), inventoryPlan);
 
         return savedOrder;
     }
@@ -388,7 +367,7 @@ public class OrderService {
         }
 
         // 배달 시간 확인 - 조리 3시간 전까지만 수정 가능
-        LocalDateTime deliveryDateTime = parseDeliveryTime(request.getDeliveryTime());
+        LocalDateTime deliveryDateTime = DeliveryTimeUtils.parseDeliveryTime(request.getDeliveryTime());
         LocalDateTime now = LocalDateTime.now();
         long hoursUntilDelivery = java.time.Duration.between(now, deliveryDateTime).toHours();
         
@@ -420,21 +399,4 @@ public class OrderService {
         return createOrderInternal(userId, request);
     }
 
-    private LocalDateTime parseDeliveryTime(String deliveryTime) {
-        // datetime-local 형식 지원 (예: "2025-11-21T10:00" 또는 "2025-11-21T10:00:00")
-        DateTimeFormatter[] formatters = {
-            DateTimeFormatter.ISO_LOCAL_DATE_TIME,  // "2025-11-21T10:00:00"
-            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")  // "2025-11-21T10:00"
-        };
-        
-        for (DateTimeFormatter formatter : formatters) {
-            try {
-                return LocalDateTime.parse(deliveryTime, formatter);
-            } catch (DateTimeParseException e) {
-                // 다음 포맷 시도
-            }
-        }
-        
-        throw new RuntimeException("잘못된 배달 시간 형식입니다. (예: 2025-11-19T18:00 또는 2025-11-19T18:00:00)");
-    }
 }

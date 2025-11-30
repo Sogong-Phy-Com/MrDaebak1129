@@ -31,6 +31,23 @@ interface Order {
   admin_approval_status?: string;
 }
 
+interface ChangeRequest {
+  id: number;
+  status: string;
+  original_total_amount: number;
+  new_total_amount: number;
+  change_fee_amount: number;
+  extra_charge_amount: number;
+  expected_refund_amount: number;
+  requires_additional_payment: boolean;
+  requires_refund: boolean;
+  requested_at: string;
+  approved_at?: string;
+  rejected_at?: string;
+  reason?: string;
+  admin_comment?: string;
+}
+
 const Orders: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -38,6 +55,10 @@ const Orders: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [detailOrder, setDetailOrder] = useState<Order | null>(null);
+  const [changeModalOrder, setChangeModalOrder] = useState<Order | null>(null);
+  const [changeRequests, setChangeRequests] = useState<ChangeRequest[]>([]);
+  const [changeRequestLoading, setChangeRequestLoading] = useState(false);
+  const [changeRequestError, setChangeRequestError] = useState('');
 
   useEffect(() => {
     fetchOrders();
@@ -134,15 +155,67 @@ const Orders: React.FC = () => {
     return 'pending';
   };
 
+  const formatChangeStatus = (status: string) => {
+    switch (status) {
+      case 'APPROVED':
+        return '승인됨';
+      case 'REJECTED':
+        return '거절됨';
+      case 'PAYMENT_FAILED':
+        return '결제 실패';
+      case 'REFUND_FAILED':
+        return '환불 실패';
+      case 'REQUESTED':
+      default:
+        return '승인 대기';
+    }
+  };
+
+  const changeStatusClass = (status: string) => {
+    switch (status) {
+      case 'APPROVED':
+        return 'status-approved';
+      case 'REJECTED':
+        return 'status-rejected';
+      case 'PAYMENT_FAILED':
+      case 'REFUND_FAILED':
+        return 'status-warning';
+      default:
+        return 'status-pending';
+    }
+  };
+
+  const startOfDay = (date: Date) => {
+    return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  };
+
+  const getChangeWindowInfo = (order: Order) => {
+    const today = startOfDay(new Date());
+    const deliveryDate = new Date(order.delivery_time);
+    const reservationDate = startOfDay(deliveryDate);
+    const feeWindowStart = new Date(reservationDate);
+    feeWindowStart.setDate(reservationDate.getDate() - 3);
+    const lockWindow = new Date(reservationDate);
+    lockWindow.setDate(reservationDate.getDate() - 1);
+
+    if (today >= lockWindow) {
+      return { allowed: false, fee: 0, message: '배달 1일 전 이후에는 변경할 수 없습니다.' };
+    }
+    if (today >= feeWindowStart) {
+      return { allowed: true, fee: 30000, message: '배달 3~1일 전에는 변경 수수료 30,000원이 부과됩니다.' };
+    }
+    return { allowed: true, fee: 0, message: '변경 수수료 없이 수정할 수 있습니다.' };
+  };
+
   const canModify = (order: Order) => {
-    if (order.status !== 'pending' && order.status !== 'cooking') {
+    const approvalStatus = order.admin_approval_status ? order.admin_approval_status.toUpperCase() : '';
+    if (approvalStatus !== 'APPROVED') {
       return false;
     }
-    // 배달 시간 3시간 전까지만 수정 가능
-    const delivery = new Date(order.delivery_time);
-    const now = new Date();
-    const hoursUntilDelivery = (delivery.getTime() - now.getTime()) / (1000 * 60 * 60);
-    return hoursUntilDelivery >= 3;
+    if (order.status === 'cancelled' || order.status === 'delivered') {
+      return false;
+    }
+    return getChangeWindowInfo(order).allowed;
   };
 
   const canCancel = (order: Order) =>
@@ -178,14 +251,7 @@ const Orders: React.FC = () => {
   };
 
   const calculateModifyFee = (order: Order): number => {
-    const daysUntil = calculateDaysUntilDelivery(order.delivery_time);
-    if (daysUntil >= 7) {
-      return 0; // Free
-    }
-    if (daysUntil === 0) {
-      return 10000; // Same day: 10,000 won additional fee
-    }
-    return 0; // Less than 7 days but not same day: free
+    return getChangeWindowInfo(order).fee;
   };
 
   const handleCancelOrder = async (order: Order) => {
@@ -226,26 +292,49 @@ const Orders: React.FC = () => {
   };
 
   const handleModifyOrder = (order: Order) => {
+    const windowInfo = getChangeWindowInfo(order);
     if (!canModify(order)) {
-      alert('관리자 승인 완료 후에만 주문을 수정할 수 있습니다.');
+      alert(windowInfo.message || '현재는 예약 변경을 진행할 수 없습니다.');
       return;
     }
-    const daysUntil = calculateDaysUntilDelivery(order.delivery_time);
-    const fee = calculateModifyFee(order);
-    
-    let message = '';
-    if (fee === 0) {
-      message = `주문 수정 시 수수료는 없습니다.\n(배달일로부터 ${daysUntil}일 전)\n\n수정하시겠습니까?`;
-    } else {
-      message = `주문 수정 시 추가 수수료 ${fee.toLocaleString()}원이 발생합니다.\n(당일 주문 수정)\n\n수정하시겠습니까?`;
-    }
-    
+    const fee = windowInfo.fee;
+    const message = fee > 0
+      ? `이번 변경에는 수수료 ${fee.toLocaleString()}원이 부과됩니다.\n관리자 승인 시 결제됩니다.\n\n변경 요청을 진행하시겠습니까?`
+      : '수수료 없이 예약 변경을 진행할 수 있습니다.\n관리자 승인 시 최종 확정됩니다.\n\n변경 요청을 진행하시겠습니까?';
     if (!window.confirm(message)) {
       return;
     }
-
-    // Navigate to order page with order data for modification
     navigate(`/order?modify=${order.id}`);
+  };
+
+  const openChangeRequestModal = async (order: Order) => {
+    setChangeModalOrder(order);
+    setChangeRequests([]);
+    setChangeRequestError('');
+    setChangeRequestLoading(true);
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) {
+        throw new Error('로그인이 필요합니다.');
+      }
+      const response = await axios.get(`${API_URL}/reservations/${order.id}/change-requests`, {
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+      setChangeRequests(Array.isArray(response.data) ? response.data : []);
+    } catch (err: any) {
+      const msg = err.response?.data?.error || err.message || '변경 요청을 불러오지 못했습니다.';
+      setChangeRequestError(msg);
+    } finally {
+      setChangeRequestLoading(false);
+    }
+  };
+
+  const closeChangeModal = () => {
+    setChangeModalOrder(null);
+    setChangeRequests([]);
+    setChangeRequestError('');
   };
 
   if (loading) {
@@ -258,7 +347,7 @@ const Orders: React.FC = () => {
 
   return (
     <div className="orders-page">
-      <TopLogo />
+      <TopLogo showBackButton={false} />
 
       <div className="page-content">
         <div className="container">
@@ -365,6 +454,38 @@ const Orders: React.FC = () => {
                     >
                       세부내역 참조
                     </button>
+                    <button
+                      className="btn btn-outline"
+                      style={{ flex: 1, minWidth: '140px' }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openChangeRequestModal(order);
+                      }}
+                    >
+                      변경 요청 현황
+                    </button>
+                    {canModify(order) && (
+                      <button
+                        className="btn btn-primary"
+                        style={{ flex: 1, minWidth: '140px', fontWeight: 'bold' }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleModifyOrder(order);
+                        }}
+                      >
+                        ✏️ 주문 수정하기
+                      </button>
+                    )}
+                    {!canModify(order) && order.admin_approval_status === 'APPROVED' && order.status !== 'cancelled' && order.status !== 'delivered' && (
+                      <button
+                        className="btn btn-secondary"
+                        style={{ flex: 1, minWidth: '140px', opacity: 0.6 }}
+                        disabled
+                        title="배달 1일 전 이후에는 변경할 수 없습니다"
+                      >
+                        변경 불가 (기한 경과)
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -422,6 +543,137 @@ const Orders: React.FC = () => {
                 닫기
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {changeModalOrder && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            background: 'rgba(0,0,0,0.8)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000
+          }}
+          onClick={closeChangeModal}
+        >
+          <div
+            style={{
+              background: '#1a1a1a',
+              padding: '24px',
+              borderRadius: '12px',
+              width: '90%',
+              maxWidth: '640px',
+              border: '1px solid var(--border-color)',
+              color: '#fff',
+              maxHeight: '90vh',
+              overflowY: 'auto'
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h3>예약 #{changeModalOrder.id} 변경 요청</h3>
+              <button className="btn btn-secondary" onClick={closeChangeModal}>닫기</button>
+            </div>
+            <p style={{ marginBottom: '12px', color: '#bbb' }}>
+              {getApprovalLabel(changeModalOrder.admin_approval_status)} · {getStatusLabel(changeModalOrder.status)}
+            </p>
+            {changeRequestLoading ? (
+              <div>변경 요청을 불러오는 중입니다...</div>
+            ) : changeRequestError ? (
+              <div className="error">{changeRequestError}</div>
+            ) : changeRequests.length === 0 ? (
+              <div className="info-banner" style={{ marginTop: '12px' }}>
+                등록된 변경 요청이 없습니다.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                {changeRequests.map((req) => (
+                  <div key={req.id} className="change-request-card">
+                    <div className="change-request-header">
+                      <div>
+                        <strong>요청 #{req.id}</strong>
+                        <div style={{ fontSize: '12px', color: '#ccc' }}>
+                          요청일: {new Date(req.requested_at).toLocaleString('ko-KR')}
+                        </div>
+                      </div>
+                      <span className={`change-status-badge ${changeStatusClass(req.status)}`}>
+                        {formatChangeStatus(req.status)}
+                      </span>
+                    </div>
+                    <div className="change-request-body">
+                      <div>기존 금액: {req.original_total_amount.toLocaleString()}원</div>
+                      <div>새 금액: {req.new_total_amount.toLocaleString()}원</div>
+                      {req.change_fee_amount > 0 && (
+                        <div>변경 수수료: {req.change_fee_amount.toLocaleString()}원</div>
+                      )}
+                      {req.requires_additional_payment && (
+                        <div className="change-delta charge">
+                          추가 결제 예정: {req.extra_charge_amount.toLocaleString()}원
+                        </div>
+                      )}
+                      {req.requires_refund && (
+                        <div className="change-delta refund">
+                          환불 예정: {req.expected_refund_amount.toLocaleString()}원
+                        </div>
+                      )}
+                      {req.reason && (
+                        <div style={{ marginTop: '6px', fontSize: '13px', color: '#bbb' }}>
+                          사유: {req.reason}
+                        </div>
+                      )}
+                      {req.admin_comment && (
+                        <div style={{ marginTop: '6px', fontSize: '13px', color: '#f7caca' }}>
+                          관리자 메모: {req.admin_comment}
+                        </div>
+                      )}
+                      {req.approved_at && (
+                        <div style={{ fontSize: '12px', color: '#999', marginTop: '4px' }}>
+                          승인일: {new Date(req.approved_at).toLocaleString('ko-KR')}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            {canModify(changeModalOrder) && (
+              <div style={{ marginTop: '16px', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                {/* PENDING 상태의 변경 요청이 있으면 편집 버튼 표시 */}
+                {changeRequests.some(req => req.status === 'REQUESTED' || req.status === 'PAYMENT_FAILED' || req.status === 'REFUND_FAILED') ? (
+                  <button
+                    className="btn btn-primary"
+                    onClick={() => {
+                      const pendingRequest = changeRequests.find(req => 
+                        req.status === 'REQUESTED' || req.status === 'PAYMENT_FAILED' || req.status === 'REFUND_FAILED'
+                      );
+                      if (pendingRequest) {
+                        closeChangeModal();
+                        navigate(`/order?modify=${changeModalOrder.id}&editRequest=${pendingRequest.id}`);
+                      }
+                    }}
+                  >
+                    ✏️ 변경 요청 편집하기
+                  </button>
+                ) : (
+                  <button
+                    className="btn btn-primary"
+                    onClick={() => {
+                      closeChangeModal();
+                      handleModifyOrder(changeModalOrder);
+                    }}
+                  >
+                    새 변경 요청 만들기
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -103,6 +103,10 @@ public class DeliverySchedulingService {
 
         validateWithinShift(departure, returnTime);
 
+        if (deliveryScheduleRepository.existsActiveOverlap(employeeId, orderId, departure, returnTime)) {
+            throw new RuntimeException("해당 시간대에는 이미 다른 배달이 배정되어 있습니다.");
+        }
+
         // Check if schedule already exists - update instead of delete/create
         DeliverySchedule schedule = deliveryScheduleRepository.findByOrderId(orderId)
             .orElse(new DeliverySchedule());

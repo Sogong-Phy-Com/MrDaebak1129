@@ -1,11 +1,14 @@
 package com.mrdabak.dinnerservice.model;
 
+import com.mrdabak.dinnerservice.util.DeliveryTimeUtils;
 import jakarta.persistence.*;
+import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
-import lombok.AllArgsConstructor;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 
 @Entity
 @Table(name = "orders")
@@ -13,6 +16,9 @@ import java.time.LocalDateTime;
 @NoArgsConstructor
 @AllArgsConstructor
 public class Order {
+
+    private static final ZoneId DEFAULT_ZONE = ZoneId.of("Asia/Seoul");
+
     @Id
     @GeneratedValue(strategy = GenerationType.AUTO)
     private Long id;
@@ -59,6 +65,39 @@ public class Order {
     @PrePersist
     protected void onCreate() {
         createdAt = LocalDateTime.now();
+    }
+
+    public LocalDateTime getDeliveryDateTime() {
+        return DeliveryTimeUtils.parseDeliveryTime(this.deliveryTime);
+    }
+
+    public LocalDate getReservationDate() {
+        return getDeliveryDateTime().toLocalDate();
+    }
+
+    public boolean canModify(LocalDate referenceDate) {
+        LocalDate today = referenceDate != null ? referenceDate : LocalDate.now(DEFAULT_ZONE);
+        if (!"APPROVED".equalsIgnoreCase(adminApprovalStatus)) {
+            return false;
+        }
+        if ("delivered".equalsIgnoreCase(status) || "cancelled".equalsIgnoreCase(status)) {
+            return false;
+        }
+        return !isChangeWindowClosed(today);
+    }
+
+    public boolean requiresChangeFee(LocalDate referenceDate) {
+        LocalDate today = referenceDate != null ? referenceDate : LocalDate.now(DEFAULT_ZONE);
+        LocalDate reservationDate = getReservationDate();
+        LocalDate feeWindowStart = reservationDate.minusDays(3);
+        LocalDate feeWindowEndExclusive = reservationDate.minusDays(1);
+        return today.isAfter(feeWindowStart) && today.isBefore(feeWindowEndExclusive);
+    }
+
+    public boolean isChangeWindowClosed(LocalDate referenceDate) {
+        LocalDate today = referenceDate != null ? referenceDate : LocalDate.now(DEFAULT_ZONE);
+        LocalDate deadline = getReservationDate().minusDays(1);
+        return !today.isBefore(deadline);
     }
 }
 

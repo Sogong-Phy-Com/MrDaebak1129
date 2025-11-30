@@ -24,6 +24,10 @@ const AdminHome: React.FC = () => {
     navigate('/admin/approvals');
   };
 
+  const handleChangeRequests = () => {
+    navigate('/admin/change-requests');
+  };
+
   return (
     <div className="admin-home">
       <TopLogo showBackButton={false} />
@@ -39,6 +43,12 @@ const AdminHome: React.FC = () => {
             <div className="grid-item-content">
               <div className="grid-icon">📋</div>
               <h3>주문 관리</h3>
+            </div>
+          </div>
+          <div className="grid-item grid-item-3" onClick={handleChangeRequests}>
+            <div className="grid-item-content">
+              <div className="grid-icon">📝</div>
+              <h3>예약 변경 요청</h3>
             </div>
           </div>
           <div className="grid-item grid-item-3" onClick={handleInventory}>

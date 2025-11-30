@@ -174,6 +174,48 @@ const DeliveryStatus: React.FC = () => {
             </div>
           )}
 
+          {/* 주문 액션 버튼 */}
+          <div style={{ display: 'flex', gap: '12px', marginBottom: '20px', flexWrap: 'wrap' }}>
+            {(() => {
+              const approvalStatus = order.admin_approval_status ? order.admin_approval_status.toUpperCase() : '';
+              const canModify = approvalStatus === 'APPROVED' && 
+                               order.status !== 'cancelled' && 
+                               order.status !== 'delivered';
+              
+              // 변경 가능 여부 확인 (배달 1일 전까지)
+              const today = new Date();
+              today.setHours(0, 0, 0, 0);
+              const deliveryDate = new Date(order.delivery_time);
+              deliveryDate.setHours(0, 0, 0, 0);
+              const daysUntil = Math.ceil((deliveryDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+              const withinChangeWindow = daysUntil > 1;
+              
+              if (canModify && withinChangeWindow) {
+                return (
+                  <button
+                    className="btn btn-primary"
+                    onClick={() => navigate(`/order?modify=${order.id}`)}
+                    style={{ flex: 1, minWidth: '200px', fontWeight: 'bold' }}
+                  >
+                    ✏️ 주문 수정하기
+                  </button>
+                );
+              } else if (canModify && !withinChangeWindow) {
+                return (
+                  <button
+                    className="btn btn-secondary"
+                    disabled
+                    style={{ flex: 1, minWidth: '200px', opacity: 0.6 }}
+                    title="배달 1일 전 이후에는 변경할 수 없습니다"
+                  >
+                    변경 불가 (기한 경과)
+                  </button>
+                );
+              }
+              return null;
+            })()}
+          </div>
+
           {/* 배달 진행 상황 */}
           <div className="delivery-timeline">
             <h3 className="timeline-title">배달 진행 상황</h3>

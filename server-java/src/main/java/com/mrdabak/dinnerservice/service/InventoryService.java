@@ -17,6 +17,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 public class InventoryService {
@@ -62,6 +63,60 @@ public class InventoryService {
         }
 
         return new InventoryReservationPlan(window, aggregated, deliveryTime);
+    }
+
+    public void validateChangePlan(Long orderId, List<OrderItemDto> newItems, LocalDateTime deliveryTime) {
+        if (orderId == null) {
+            throw new IllegalArgumentException("주문 ID는 필수입니다.");
+        }
+        if (deliveryTime == null) {
+            throw new IllegalArgumentException("배달 시간은 필수입니다.");
+        }
+        Map<Long, Integer> aggregated = aggregateQuantities(newItems);
+        RestockWindow window = resolveWindow(deliveryTime);
+        List<InventoryReservation> existingReservations = inventoryReservationRepository.findByOrderId(orderId);
+        validateChangeCapacity(orderId, aggregated, window, deliveryTime, existingReservations);
+    }
+
+    @Transactional("inventoryTransactionManager")
+    public void replaceReservationsForOrder(Long orderId, List<OrderItemDto> newItems, LocalDateTime deliveryTime) {
+        if (orderId == null) {
+            throw new IllegalArgumentException("주문 ID는 필수입니다.");
+        }
+        if (deliveryTime == null) {
+            throw new IllegalArgumentException("배달 시간은 필수입니다.");
+        }
+
+        Map<Long, Integer> aggregated = aggregateQuantities(newItems);
+        RestockWindow window = resolveWindow(deliveryTime);
+        List<InventoryReservation> existingReservations = inventoryReservationRepository.findByOrderId(orderId);
+        validateChangeCapacity(orderId, aggregated, window, deliveryTime, existingReservations);
+
+        inventoryReservationRepository.deleteByOrderId(orderId);
+
+        for (Map.Entry<Long, Integer> entry : aggregated.entrySet()) {
+            Long menuItemId = entry.getKey();
+            Integer quantity = entry.getValue();
+
+            // Verify menu item exists
+            MenuItem menuItem = menuItemRepository.findById(menuItemId)
+                    .orElseThrow(() -> new RuntimeException("메뉴 아이템을 찾을 수 없습니다: " + menuItemId));
+
+            InventoryReservation reservation = new InventoryReservation();
+            reservation.setOrderId(orderId);
+            reservation.setMenuItemId(menuItemId);
+            reservation.setQuantity(quantity);
+            reservation.setWindowStart(window.start());
+            reservation.setWindowEnd(window.end());
+            reservation.setDeliveryTime(deliveryTime);
+            reservation.setConsumed(false);
+
+            if (!isAlcoholCategory(menuItem.getCategory())) {
+                reservation.setExpiresAt(deliveryTime.plusDays(3));
+            }
+
+            inventoryReservationRepository.save(reservation);
+        }
     }
 
     @Transactional("inventoryTransactionManager")
@@ -156,10 +211,12 @@ public class InventoryService {
             }
 
             // Mark reservations as consumed and deduct from current stock (조리 시작 시 재고 소진)
+            // consumed=true로 설정하면 이번주 예약 수량에서 자동으로 제외됨 (sumWeeklyReservedByMenuItemId는 consumed=false만 포함)
             int count = 0;
             for (InventoryReservation reservation : reservations) {
+                // consumed=true로 설정하여 이번주 예약 수량에서 제외
                 reservation.setConsumed(true);
-                inventoryReservationRepository.save(reservation);
+                inventoryReservationRepository.saveAndFlush(reservation);
                 
                 // 현재 보유량에서 차감
                 MenuInventory inventory = getInventory(reservation.getMenuItemId());
@@ -167,13 +224,25 @@ public class InventoryService {
                 int quantityToDeduct = reservation.getQuantity() != null ? reservation.getQuantity() : 0;
                 int newCapacity = Math.max(0, currentCapacity - quantityToDeduct);
                 inventory.setCapacityPerWindow(newCapacity);
-                menuInventoryRepository.save(inventory);
+                menuInventoryRepository.saveAndFlush(inventory);
+                
+                // 이번주 예약 수량 확인 (consumed=false만 포함하므로 차감되었는지 확인)
+                LocalDate today = LocalDate.now();
+                int dayOfWeek = today.getDayOfWeek().getValue() % 7;
+                LocalDate weekStart = today.minusDays(dayOfWeek);
+                LocalDate weekEnd = weekStart.plusWeeks(1);
+                LocalDateTime weekStartDateTime = LocalDateTime.of(weekStart, LocalTime.MIN);
+                LocalDateTime weekEndDateTime = LocalDateTime.of(weekEnd, LocalTime.MIN);
+                Integer weeklyReservedAfter = inventoryReservationRepository
+                    .sumWeeklyReservedByMenuItemId(reservation.getMenuItemId(), weekStartDateTime, weekEndDateTime);
                 
                 System.out.println("[InventoryService] 주문 " + orderId + " - 메뉴 아이템 " + reservation.getMenuItemId() + 
                     " 재고 " + quantityToDeduct + "개 차감 (현재 보유량: " + currentCapacity + " -> " + newCapacity + ")");
+                System.out.println("[InventoryService] 주문 " + orderId + " - 메뉴 아이템 " + reservation.getMenuItemId() + 
+                    " consumed=true로 설정 완료 (이번주 예약 수량: " + (weeklyReservedAfter != null ? weeklyReservedAfter : 0) + ")");
                 count++;
             }
-            System.out.println("[InventoryService] 주문 " + orderId + "의 재고 예약 " + count + "개가 소진되었습니다.");
+            System.out.println("[InventoryService] 주문 " + orderId + "의 재고 예약 " + count + "개가 소진되었습니다. (이번주 예약 수량에서도 차감됨)");
         } catch (Exception e) {
             System.err.println("[InventoryService] 재고 소진 중 오류 발생: " + e.getMessage());
             e.printStackTrace();
@@ -208,10 +277,12 @@ public class InventoryService {
         }
 
         // Now get all inventories (including newly created ones)
-        // Calculate weekly reserved (this week's reservations)
+        // Calculate weekly reserved (this week's reservations - Sunday to Saturday)
         LocalDate today = LocalDate.now();
-        LocalDate weekStart = today.with(java.time.DayOfWeek.MONDAY);
-        LocalDate weekEnd = weekStart.plusWeeks(1);
+        // 일요일을 주의 시작으로 설정 (일요일 = 0, 월요일 = 1, ..., 토요일 = 6)
+        int dayOfWeek = today.getDayOfWeek().getValue() % 7; // 일요일=0, 월요일=1, ..., 토요일=6
+        LocalDate weekStart = today.minusDays(dayOfWeek); // 이번 주 일요일
+        LocalDate weekEnd = weekStart.plusWeeks(1); // 다음 주 일요일 (토요일까지 포함)
         LocalDateTime weekStartDateTime = LocalDateTime.of(weekStart, LocalTime.MIN);
         LocalDateTime weekEndDateTime = LocalDateTime.of(weekEnd, LocalTime.MIN);
         
@@ -353,16 +424,7 @@ public class InventoryService {
         }
         int projected = alreadyReserved + requestedQuantity;
         
-        // 3일 이하 예약은 현재 보유량 초과 불가, 3일 이상은 초과 가능
-        boolean allowExceedCapacity = false;
-        if (deliveryTime != null) {
-            LocalDate deliveryDate = deliveryTime.toLocalDate();
-            LocalDate today = LocalDate.now();
-            long daysUntilDelivery = java.time.temporal.ChronoUnit.DAYS.between(today, deliveryDate);
-            allowExceedCapacity = daysUntilDelivery >= 3;
-        }
-        
-        int maxCapacity = allowExceedCapacity ? Integer.MAX_VALUE : inventory.getCapacityPerWindow();
+        int maxCapacity = resolveMaxCapacity(inventory, deliveryTime);
         
         if (projected > maxCapacity) {
             String menuName = menuItemRepository.findById(menuItemId)
@@ -376,6 +438,64 @@ public class InventoryService {
                     maxCapacity
             ));
         }
+    }
+
+    private void validateChangeCapacity(Long orderId,
+                                        Map<Long, Integer> aggregated,
+                                        RestockWindow window,
+                                        LocalDateTime deliveryTime,
+                                        List<InventoryReservation> existingReservations) {
+        Map<Long, Integer> existingByItem = existingReservations == null ? Collections.emptyMap()
+                : existingReservations.stream()
+                .filter(reservation -> reservation.getWindowStart() != null && reservation.getWindowStart().equals(window.start()))
+                .collect(Collectors.groupingBy(
+                        InventoryReservation::getMenuItemId,
+                        Collectors.summingInt(reservation -> reservation.getQuantity() != null ? reservation.getQuantity() : 0)
+                ));
+
+        for (Map.Entry<Long, Integer> entry : aggregated.entrySet()) {
+            Long menuItemId = entry.getKey();
+            Integer requestedQuantity = entry.getValue();
+
+            MenuInventory inventory = getInventory(menuItemId);
+            Integer alreadyReserved = inventoryReservationRepository
+                    .sumQuantityByMenuItemIdAndWindowStart(menuItemId, window.start());
+            if (alreadyReserved == null) {
+                alreadyReserved = 0;
+            }
+
+            Integer currentContribution = existingByItem.getOrDefault(menuItemId, 0);
+            int effectiveReserved = Math.max(0, alreadyReserved - currentContribution);
+            int projected = effectiveReserved + requestedQuantity;
+            int maxCapacity = resolveMaxCapacity(inventory, deliveryTime);
+
+            if (projected > maxCapacity) {
+                String menuName = menuItemRepository.findById(menuItemId)
+                        .map(item -> item.getName() + "(" + item.getNameEn() + ")")
+                        .orElse("menu item " + menuItemId);
+                throw new RuntimeException(String.format(
+                        "주문 %d 변경 시 %s 재고가 부족합니다. (요청: %d, 현재 예약: %d, 허용 잔여: %d)",
+                        orderId,
+                        menuName,
+                        requestedQuantity,
+                        effectiveReserved,
+                        maxCapacity
+                ));
+            }
+        }
+    }
+
+    private int resolveMaxCapacity(MenuInventory inventory, LocalDateTime deliveryTime) {
+        if (deliveryTime == null) {
+            return inventory.getCapacityPerWindow();
+        }
+        LocalDate deliveryDate = deliveryTime.toLocalDate();
+        LocalDate today = LocalDate.now();
+        long daysUntilDelivery = java.time.temporal.ChronoUnit.DAYS.between(today, deliveryDate);
+        if (daysUntilDelivery >= 3) {
+            return Integer.MAX_VALUE;
+        }
+        return inventory.getCapacityPerWindow();
     }
 
     private MenuInventory getInventory(Long menuItemId) {

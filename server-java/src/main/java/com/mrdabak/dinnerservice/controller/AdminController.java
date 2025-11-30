@@ -15,12 +15,11 @@ import com.mrdabak.dinnerservice.repository.DinnerTypeRepository;
 import com.mrdabak.dinnerservice.repository.MenuItemRepository;
 import com.mrdabak.dinnerservice.service.JwtService;
 import com.mrdabak.dinnerservice.service.DeliverySchedulingService;
-import com.mrdabak.dinnerservice.service.TravelTimeEstimator;
 import com.mrdabak.dinnerservice.service.OrderService;
-import com.mrdabak.dinnerservice.model.DeliverySchedule;
 import com.mrdabak.dinnerservice.repository.schedule.DeliveryScheduleRepository;
 import com.mrdabak.dinnerservice.repository.schedule.EmployeeWorkAssignmentRepository;
 import com.mrdabak.dinnerservice.model.EmployeeWorkAssignment;
+import com.mrdabak.dinnerservice.util.DeliveryTimeUtils;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -45,7 +44,6 @@ public class AdminController {
     private final DeliverySchedulingService deliverySchedulingService;
     private final DeliveryScheduleRepository deliveryScheduleRepository;
     private final EmployeeWorkAssignmentRepository employeeWorkAssignmentRepository;
-    private final TravelTimeEstimator travelTimeEstimator;
     private final OrderService orderService;
     private final OrderItemRepository orderItemRepository;
     private final DinnerTypeRepository dinnerTypeRepository;
@@ -56,7 +54,6 @@ public class AdminController {
                           DeliverySchedulingService deliverySchedulingService,
                           DeliveryScheduleRepository deliveryScheduleRepository,
                           EmployeeWorkAssignmentRepository employeeWorkAssignmentRepository,
-                          TravelTimeEstimator travelTimeEstimator,
                           OrderService orderService,
                           OrderItemRepository orderItemRepository,
                           DinnerTypeRepository dinnerTypeRepository,
@@ -68,7 +65,6 @@ public class AdminController {
         this.deliverySchedulingService = deliverySchedulingService;
         this.deliveryScheduleRepository = deliveryScheduleRepository;
         this.employeeWorkAssignmentRepository = employeeWorkAssignmentRepository;
-        this.travelTimeEstimator = travelTimeEstimator;
         this.orderService = orderService;
         this.orderItemRepository = orderItemRepository;
         this.dinnerTypeRepository = dinnerTypeRepository;
@@ -255,6 +251,9 @@ public class AdminController {
             @PathVariable Long orderId,
             @RequestBody Map<String, Long> request) {
         try {
+            System.out.println("[AdminController] assignOrderEmployees called - orderId: " + orderId +
+                    ", cookingEmployeeId: " + request.get("cookingEmployeeId") +
+                    ", deliveryEmployeeId: " + request.get("deliveryEmployeeId"));
             Order order = orderRepository.findById(orderId)
                     .orElseThrow(() -> new RuntimeException("Order not found"));
             
@@ -271,6 +270,10 @@ public class AdminController {
                 if (!"approved".equals(cookingEmployee.getApprovalStatus())) {
                     return ResponseEntity.badRequest().body(Map.of("error", "Cooking employee is not approved"));
                 }
+                if (cookingEmployee.getEmployeeType() != null &&
+                        !"cooking".equalsIgnoreCase(cookingEmployee.getEmployeeType())) {
+                    return ResponseEntity.badRequest().body(Map.of("error", "해당 직원은 조리 담당으로 배정될 수 없습니다."));
+                }
             }
             
             if (deliveryEmployeeId != null) {
@@ -282,99 +285,23 @@ public class AdminController {
                 if (!"approved".equals(deliveryEmployee.getApprovalStatus())) {
                     return ResponseEntity.badRequest().body(Map.of("error", "Delivery employee is not approved"));
                 }
-            }
-            
-            // 기존 배달 스케줄 확인
-            java.util.Optional<DeliverySchedule> existingSchedule = deliveryScheduleRepository.findByOrderId(orderId);
-            
-            // 배달 직원이 변경되면 기존 스케줄 삭제
-            if (existingSchedule.isPresent() && 
-                order.getDeliveryEmployeeId() != null && 
-                !order.getDeliveryEmployeeId().equals(deliveryEmployeeId)) {
-                deliverySchedulingService.releaseAssignmentForOrder(orderId);
-                existingSchedule = java.util.Optional.empty();
+                if (deliveryEmployee.getEmployeeType() != null &&
+                        !"delivery".equalsIgnoreCase(deliveryEmployee.getEmployeeType())) {
+                    return ResponseEntity.badRequest().body(Map.of("error", "해당 직원은 배달 담당으로 배정될 수 없습니다."));
+                }
             }
             
             order.setCookingEmployeeId(cookingEmployeeId);
             order.setDeliveryEmployeeId(deliveryEmployeeId);
             orderRepository.save(order);
-            
-            // 배달 직원이 배당되면 DeliverySchedule 생성 또는 업데이트
+
             if (deliveryEmployeeId != null && order.getDeliveryTime() != null && order.getDeliveryAddress() != null) {
-                try {
-                    System.out.println("[AdminController] 배달 스케줄 생성 시작 - 주문 ID: " + orderId + ", 배달 시간: " + order.getDeliveryTime());
-                    
-                    // deliveryTime 파싱 (OrderService와 동일한 로직 사용)
-                    java.time.LocalDateTime deliveryDateTime = null;
-                    java.time.format.DateTimeFormatter[] formatters = {
-                        java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME,  // "2025-11-21T10:00:00"
-                        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")  // "2025-11-21T10:00"
-                    };
-                    
-                    boolean parsed = false;
-                    for (java.time.format.DateTimeFormatter formatter : formatters) {
-                        try {
-                            deliveryDateTime = java.time.LocalDateTime.parse(order.getDeliveryTime(), formatter);
-                            parsed = true;
-                            System.out.println("[AdminController] 배달 시간 파싱 성공: " + deliveryDateTime);
-                            break;
-                        } catch (java.time.format.DateTimeParseException e) {
-                            // 다음 포맷 시도
-                        }
-                    }
-                    
-                    if (!parsed || deliveryDateTime == null) {
-                        throw new RuntimeException("잘못된 배달 시간 형식입니다: " + order.getDeliveryTime());
-                    }
-                    
-                    // TravelTimeEstimator를 사용하여 소요 시간 계산
-                    int oneWayMinutes = travelTimeEstimator.estimateOneWayMinutes(order.getDeliveryAddress(), deliveryDateTime);
-                    
-                    // 출발 시간과 복귀 시간 계산
-                    java.time.LocalDateTime departureTime = deliveryDateTime.minusMinutes(oneWayMinutes);
-                    java.time.LocalDateTime returnTime = deliveryDateTime.plusMinutes(oneWayMinutes);
-                    
-                    // 기존 스케줄이 있으면 업데이트, 없으면 생성
-                    DeliverySchedule schedule;
-                    if (existingSchedule.isPresent()) {
-                        schedule = existingSchedule.get();
-                        // 기존 스케줄 업데이트
-                        schedule.setEmployeeId(deliveryEmployeeId);
-                        schedule.setDeliveryAddress(order.getDeliveryAddress());
-                        schedule.setDepartureTime(departureTime);
-                        schedule.setArrivalTime(deliveryDateTime);
-                        schedule.setReturnTime(returnTime);
-                        schedule.setOneWayMinutes(oneWayMinutes);
-                        if (!"CANCELLED".equals(schedule.getStatus())) {
-                            schedule.setStatus("SCHEDULED");
-                        }
-                        System.out.println("[AdminController] 기존 배달 스케줄 업데이트: 주문 ID " + orderId + ", 직원 ID " + deliveryEmployeeId);
-                    } else {
-                        // 새 스케줄 생성
-                        schedule = new DeliverySchedule();
-                        schedule.setOrderId(orderId);
-                        schedule.setEmployeeId(deliveryEmployeeId);
-                        schedule.setDeliveryAddress(order.getDeliveryAddress());
-                        schedule.setDepartureTime(departureTime);
-                        schedule.setArrivalTime(deliveryDateTime);
-                        schedule.setReturnTime(returnTime);
-                        schedule.setOneWayMinutes(oneWayMinutes);
-                        schedule.setStatus("SCHEDULED");
-                        System.out.println("[AdminController] 새 배달 스케줄 생성: 주문 ID " + orderId + ", 직원 ID " + deliveryEmployeeId);
-                    }
-                    
-                    DeliverySchedule savedSchedule = deliveryScheduleRepository.save(schedule);
-                    System.out.println("[AdminController] 배달 스케줄 저장 완료: 스케줄 ID " + savedSchedule.getId());
-                } catch (Exception e) {
-                    // 스케줄 생성 실패는 경고만 하고 배당은 성공으로 처리
-                    System.err.println("[AdminController] 배달 스케줄 생성/업데이트 실패 - 주문 ID: " + orderId);
-                    System.err.println("[AdminController] 오류 메시지: " + e.getMessage());
-                    e.printStackTrace();
-                }
-            } else if (deliveryEmployeeId == null && existingSchedule.isPresent()) {
-                // 배달 직원 배당이 해제되면 스케줄 삭제
+                java.time.LocalDateTime deliveryDateTime = DeliveryTimeUtils.parseDeliveryTime(order.getDeliveryTime());
+                deliverySchedulingService.commitAssignmentForOrder(orderId, deliveryEmployeeId, deliveryDateTime, order.getDeliveryAddress());
+                System.out.println("[AdminController] Delivery schedule committed - orderId " + orderId + ", employeeId " + deliveryEmployeeId);
+            } else if (deliveryEmployeeId == null) {
                 deliverySchedulingService.releaseAssignmentForOrder(orderId);
-                System.out.println("[AdminController] 배달 직원 배당 해제로 인한 스케줄 삭제: 주문 ID " + orderId);
+                System.out.println("[AdminController] Delivery schedule released - orderId " + orderId);
             }
             
             return ResponseEntity.ok(Map.of(
@@ -550,11 +477,12 @@ public class AdminController {
             return ResponseEntity.badRequest().body(Map.of("error", "잘못된 입력: " + e.getMessage()));
         } catch (Exception e) {
             System.err.println("[AdminController] 할당 저장 실패: " + e.getMessage());
+            System.err.println("[AdminController] 예외 타입: " + e.getClass().getName());
             e.printStackTrace();
             // 예외 메시지가 너무 짧거나 의미 없는 경우 더 자세한 정보 제공
             String errorMessage = e.getMessage();
-            if (errorMessage == null || errorMessage.length() < 3) {
-                errorMessage = "알 수 없는 오류가 발생했습니다. 자세한 내용은 서버 로그를 확인하세요.";
+            if (errorMessage == null || errorMessage.trim().isEmpty() || errorMessage.length() < 3) {
+                errorMessage = "직원 할당 저장 중 오류가 발생했습니다. (" + e.getClass().getSimpleName() + ")";
             }
             return ResponseEntity.status(500).body(Map.of("error", "직원 할당 저장 실패: " + errorMessage));
         }

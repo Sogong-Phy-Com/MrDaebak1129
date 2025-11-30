@@ -6,7 +6,6 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import ForgotPassword from './pages/ForgotPassword';
 import CustomerHome from './pages/CustomerHome';
-import VoiceOrderPage from './pages/VoiceOrderPage';
 import StaffHome from './pages/StaffHome';
 import AdminHome from './pages/AdminHome';
 import PendingApproval from './pages/PendingApproval';
@@ -19,6 +18,7 @@ import AdminInventoryManagement from './pages/AdminInventoryManagement';
 import AdminAccountManagement from './pages/AdminAccountManagement';
 import AdminApprovalManagement from './pages/AdminApprovalManagement';
 import AdminScheduleManagement from './pages/AdminScheduleManagement';
+import AdminReservationChangeRequests from './pages/AdminReservationChangeRequests';
 import EmployeeOrderManagement from './pages/EmployeeOrderManagement';
 import EmployeeInventoryManagement from './pages/EmployeeInventoryManagement';
 import ScheduleCalendar from './pages/ScheduleCalendar';
@@ -65,14 +65,6 @@ function App() {
             element={
               <PrivateRoute>
                 <Order />
-              </PrivateRoute>
-            }
-          />
-          <Route
-            path="/voice-order"
-            element={
-              <PrivateRoute>
-                <VoiceOrderPage />
               </PrivateRoute>
             }
           />
@@ -130,6 +122,14 @@ function App() {
             element={
               <PrivateRoute requireRole="admin">
                 <AdminApprovalManagement />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/admin/change-requests"
+            element={
+              <PrivateRoute requireRole="admin">
+                <AdminReservationChangeRequests />
               </PrivateRoute>
             }
           />
