@@ -13,6 +13,7 @@ interface InventoryItem {
   capacity_per_window: number;
   reserved: number;
   remaining: number;
+  weekly_reserved?: number;  // 이번주 예약 수량 (consumed=false인 예약만 포함)
   window_start: string;
   window_end: string;
   notes: string | null;
@@ -61,7 +62,7 @@ const EmployeeInventoryManagement: React.FC = () => {
 
   return (
     <div className="employee-dashboard">
-      <TopLogo />
+      <TopLogo showBackButton={false} />
       <div className="container">
         <div style={{ marginBottom: '20px' }}>
           <button onClick={() => navigate('/')} className="btn btn-secondary">
@@ -112,30 +113,37 @@ const EmployeeInventoryManagement: React.FC = () => {
                     <th style={{ padding: '10px', border: '1px solid #000' }}>메뉴 항목</th>
                     <th style={{ padding: '10px', border: '1px solid #000' }}>카테고리</th>
                     <th style={{ padding: '10px', border: '1px solid #000' }}>현재 보유량</th>
-                    <th style={{ padding: '10px', border: '1px solid #000' }}>예약됨</th>
+                    <th style={{ padding: '10px', border: '1px solid #000' }}>이번주 예약 수량</th>
                     <th style={{ padding: '10px', border: '1px solid #000' }}>남은 재고</th>
                     <th style={{ padding: '10px', border: '1px solid #000' }}>시간대</th>
                     <th style={{ padding: '10px', border: '1px solid #000' }}>비고</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {inventory.map((item) => (
-                    <tr key={item.menu_item_id} style={{ background: item.remaining < 5 ? '#ffcccc' : 'transparent' }}>
-                      <td style={{ padding: '10px', border: '1px solid #d4af37' }}>
-                        {item.menu_item_name} ({item.menu_item_name_en})
-                      </td>
-                      <td style={{ padding: '10px', border: '1px solid #d4af37' }}>{item.category}</td>
-                      <td style={{ padding: '10px', border: '1px solid #d4af37' }}>{item.capacity_per_window}</td>
-                      <td style={{ padding: '10px', border: '1px solid #d4af37' }}>{item.reserved}</td>
-                      <td style={{ padding: '10px', border: '1px solid #d4af37', fontWeight: item.remaining < 5 ? 'bold' : 'normal' }}>
-                        {item.remaining}
-                      </td>
-                      <td style={{ padding: '10px', border: '1px solid #d4af37' }}>
-                        {new Date(item.window_start).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} - {new Date(item.window_end).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}
-                      </td>
-                      <td style={{ padding: '10px', border: '1px solid #d4af37' }}>{item.notes || '-'}</td>
-                    </tr>
-                  ))}
+                  {inventory.map((item) => {
+                    // 이번주 예약 수량 (weekly_reserved가 있으면 사용, 없으면 reserved 사용)
+                    const weeklyReserved = item.weekly_reserved !== undefined ? item.weekly_reserved : (item.reserved || 0);
+                    // 남은 재고 = 현재 보유량 - 이번주 예약 수량
+                    const availableQuantity = item.capacity_per_window - weeklyReserved;
+                    
+                    return (
+                      <tr key={item.menu_item_id} style={{ background: availableQuantity < 5 ? '#ffcccc' : 'transparent' }}>
+                        <td style={{ padding: '10px', border: '1px solid #d4af37' }}>
+                          {item.menu_item_name} ({item.menu_item_name_en})
+                        </td>
+                        <td style={{ padding: '10px', border: '1px solid #d4af37' }}>{item.category}</td>
+                        <td style={{ padding: '10px', border: '1px solid #d4af37' }}>{item.capacity_per_window.toLocaleString()}</td>
+                        <td style={{ padding: '10px', border: '1px solid #d4af37' }}>{weeklyReserved.toLocaleString()}</td>
+                        <td style={{ padding: '10px', border: '1px solid #d4af37', fontWeight: availableQuantity < 5 ? 'bold' : 'normal' }}>
+                          {availableQuantity.toLocaleString()}
+                        </td>
+                        <td style={{ padding: '10px', border: '1px solid #d4af37' }}>
+                          {new Date(item.window_start).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} - {new Date(item.window_end).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}
+                        </td>
+                        <td style={{ padding: '10px', border: '1px solid #d4af37' }}>{item.notes || '-'}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             )}

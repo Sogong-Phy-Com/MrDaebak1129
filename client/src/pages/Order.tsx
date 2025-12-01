@@ -44,13 +44,27 @@ interface PreviousOrder {
   items: { menu_item_id: number; quantity: number; name?: string }[];
 }
 
+interface ReservationChangeRequestSummary {
+  id: number;
+  status: string;
+  new_total_amount: number;
+  extra_charge_amount: number;
+  expected_refund_amount: number;
+  change_fee_amount: number;
+  change_fee_applied: boolean;
+  requires_additional_payment: boolean;
+  requires_refund: boolean;
+}
+
 const Order: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const modifyOrderId = searchParams.get('modify');
+  const editRequestId = searchParams.get('editRequest');
   const [isModifying, setIsModifying] = useState(false);
+  const [isEditingChangeRequest, setIsEditingChangeRequest] = useState(false);
   const [dinners, setDinners] = useState<Dinner[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [servingStyles, setServingStyles] = useState<ServingStyle[]>([]);
@@ -69,8 +83,6 @@ const Order: React.FC = () => {
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const orderSubmissionRef = useRef<string | null>(null);
-  const [isListening, setIsListening] = useState(false);
-  const [transcript, setTranscript] = useState('');
   const [inventoryAvailable, setInventoryAvailable] = useState(true);
   const [availableTimeSlots, setAvailableTimeSlots] = useState<string[]>([]);
   const [showOrderConfirmation, setShowOrderConfirmation] = useState(false);
@@ -82,17 +94,28 @@ const Order: React.FC = () => {
   const [agreeCardUse, setAgreeCardUse] = useState(false);
   const [agreePolicy, setAgreePolicy] = useState(false);
   const [prefillingOrder, setPrefillingOrder] = useState(false);
+  const [changeReason, setChangeReason] = useState('');
 
   useEffect(() => {
     fetchDinners();
     fetchMenuItems();
     fetchServingStyles();
     if (modifyOrderId) {
-      fetchOrderForModification(Number(modifyOrderId));
+      if (editRequestId) {
+        fetchChangeRequestForEditing(Number(modifyOrderId), Number(editRequestId));
+      } else {
+        fetchOrderForModification(Number(modifyOrderId));
+      }
     }
     fetchUserCardInfo();
     fetchPreviousOrders();
-  }, [modifyOrderId]);
+  }, [modifyOrderId, editRequestId]);
+
+useEffect(() => {
+  if (!isModifying) {
+    setChangeReason('');
+  }
+}, [isModifying]);
 
   const fetchUserCardInfo = async () => {
     try {
@@ -356,6 +379,7 @@ const Order: React.FC = () => {
       }
 
       setIsModifying(true);
+      setIsEditingChangeRequest(false);
       setSelectedDinner(order.dinner_type_id);
       setSelectedStyle(order.serving_style);
       
@@ -383,6 +407,7 @@ const Order: React.FC = () => {
           quantity: item.quantity || 1
         })));
       }
+      setChangeReason('');
     } catch (err: any) {
       console.error('주문 조회 실패:', err);
       setError('주문 정보를 불러오는데 실패했습니다.');
@@ -391,57 +416,82 @@ const Order: React.FC = () => {
     }
   };
 
-  const startVoiceRecognition = () => {
-    if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
-      alert('이 브라우저는 음성 인식을 지원하지 않습니다.');
-      return;
-    }
+  const fetchChangeRequestForEditing = async (orderId: number, changeRequestId: number) => {
+    try {
+      setLoading(true);
+      const token = localStorage.getItem('token');
+      if (!token) {
+        setError('로그인이 필요합니다.');
+        return;
+      }
 
-    const SpeechRecognition = (window as any).webkitSpeechRecognition || (window as any).SpeechRecognition;
-    const recognition = new SpeechRecognition();
-    recognition.lang = 'ko-KR';
-    recognition.continuous = false;
-    recognition.interimResults = false;
+      // 주문 정보 먼저 가져오기
+      const orderResponse = await axios.get(`${API_URL}/orders`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
 
-    recognition.onstart = () => {
-      setIsListening(true);
-      setTranscript('');
-    };
+      const order = orderResponse.data.find((o: any) => o.id === orderId);
+      if (!order) {
+        setError('주문을 찾을 수 없습니다.');
+        return;
+      }
 
-    recognition.onresult = (event: any) => {
-      const transcript = event.results[0][0].transcript;
-      setTranscript(transcript);
-      processVoiceOrder(transcript);
-    };
+      // 변경 요청 정보 가져오기
+      const changeRequestResponse = await axios.get(`${API_URL}/change-requests/${changeRequestId}`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
 
-    recognition.onerror = (event: any) => {
-      console.error('음성 인식 오류:', event.error);
-      setIsListening(false);
-    };
+      const changeRequest = changeRequestResponse.data;
+      if (!changeRequest) {
+        setError('변경 요청을 찾을 수 없습니다.');
+        return;
+      }
 
-    recognition.onend = () => {
-      setIsListening(false);
-    };
+      // PENDING 상태인지 확인
+      if (changeRequest.status !== 'REQUESTED' && changeRequest.status !== 'PAYMENT_FAILED' && changeRequest.status !== 'REFUND_FAILED') {
+        setError('이미 처리된 변경 요청은 수정할 수 없습니다.');
+        return;
+      }
 
-    recognition.start();
-  };
+      setIsModifying(true);
+      setIsEditingChangeRequest(true);
+      
+      // 변경 요청의 새 값으로 폼 채우기
+      setSelectedDinner(changeRequest.new_dinner_type_id);
+      setSelectedStyle(changeRequest.new_serving_style);
+      
+      // Parse delivery time
+      const deliveryDateTime = new Date(changeRequest.new_delivery_time);
+      setSelectedYear(deliveryDateTime.getFullYear());
+      setSelectedMonth(deliveryDateTime.getMonth() + 1);
+      setSelectedDay(deliveryDateTime.getDate());
+      setSelectedTime(`${deliveryDateTime.getHours().toString().padStart(2, '0')}:${deliveryDateTime.getMinutes().toString().padStart(2, '0')}`);
+      
+      // Set address
+      if (user && changeRequest.new_delivery_address === user.address) {
+        setUseMyAddress(true);
+        setDeliveryAddress(user.address);
+      } else {
+        setUseMyAddress(false);
+        setCustomAddress(changeRequest.new_delivery_address);
+        setDeliveryAddress(changeRequest.new_delivery_address);
+      }
 
-  const processVoiceOrder = (transcript: string) => {
-    // 간단한 음성 주문 처리 로직
-    const lowerTranscript = transcript.toLowerCase();
-    
-    if (lowerTranscript.includes('발렌타인')) {
-      const valentineDinner = dinners.find(d => d.name.includes('발렌타인'));
-      if (valentineDinner) setSelectedDinner(valentineDinner.id);
-    } else if (lowerTranscript.includes('프렌치')) {
-      const frenchDinner = dinners.find(d => d.name.includes('프렌치'));
-      if (frenchDinner) setSelectedDinner(frenchDinner.id);
-    } else if (lowerTranscript.includes('잉글리시')) {
-      const englishDinner = dinners.find(d => d.name.includes('잉글리시'));
-      if (englishDinner) setSelectedDinner(englishDinner.id);
-    } else if (lowerTranscript.includes('샴페인')) {
-      const champagneDinner = dinners.find(d => d.name.includes('샴페인'));
-      if (champagneDinner) setSelectedDinner(champagneDinner.id);
+      // Set order items from change request
+      if (changeRequest.items && Array.isArray(changeRequest.items)) {
+        setOrderItems(changeRequest.items.map((item: any) => ({
+          menu_item_id: item.menu_item_id,
+          quantity: item.quantity || 1
+        })));
+      }
+      
+      // 변경 사유 설정
+      setChangeReason(changeRequest.reason || '');
+    } catch (err: any) {
+      console.error('변경 요청 조회 실패:', err);
+      setError('변경 요청 정보를 불러오는데 실패했습니다.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -491,6 +541,14 @@ const Order: React.FC = () => {
     console.log('[주문 생성] 현재 제출 ID:', orderSubmissionRef.current);
     console.log('[주문 생성] isSubmitting:', isSubmitting);
     console.log('[주문 생성] loading:', loading);
+    
+    // 중복 제출 방지 - 즉시 체크
+    if (loading || isSubmitting || orderSubmissionRef.current) {
+      console.log('[주문 생성] 이미 제출 중입니다. 중복 제출 방지 (즉시 반환)');
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     
     setError('');
 
@@ -546,10 +604,16 @@ const Order: React.FC = () => {
       return;
     }
 
-    // 중복 제출 방지
+    if (isModifying && (!changeReason || changeReason.trim().length < 5)) {
+      setError('예약 변경 사유를 5자 이상 입력해주세요.');
+      return;
+    }
+
+    // 중복 제출 방지 - 두 번째 체크 (이미 위에서 체크했지만 추가 보호)
     if (loading || isSubmitting || orderSubmissionRef.current) {
-      console.log('[주문 생성] 이미 제출 중입니다. 중복 제출 방지');
+      console.log('[주문 생성] 이미 제출 중입니다. 중복 제출 방지 (두 번째 체크)');
       e.preventDefault();
+      e.stopPropagation();
       return;
     }
 
@@ -568,6 +632,12 @@ const Order: React.FC = () => {
   };
 
   const handleConfirmOrder = async () => {
+    // 중복 제출 방지 - 즉시 체크
+    if (loading || isSubmitting || orderSubmissionRef.current) {
+      console.log('[주문 생성] handleConfirmOrder - 이미 제출 중입니다. 중복 제출 방지');
+      return;
+    }
+
     if (!orderPassword) {
       alert('비밀번호를 입력해주세요.');
       return;
@@ -578,8 +648,25 @@ const Order: React.FC = () => {
       return;
     }
 
+    if (isModifying && (!changeReason || changeReason.trim().length < 5)) {
+      alert('예약 변경 사유를 5자 이상 입력해주세요.');
+      return;
+    }
+
+    if (!agreeCardUse || !agreePolicy) {
+      alert('카드 결제 동의 및 정책 동의에 체크해주세요.');
+      return;
+    }
+
     // 고유한 제출 ID 생성
     const submissionId = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    
+    // 제출 ID 설정 전에 다시 한 번 체크
+    if (orderSubmissionRef.current) {
+      console.log('[주문 생성] handleConfirmOrder - 다른 제출이 이미 진행 중입니다.');
+      return;
+    }
+    
     orderSubmissionRef.current = submissionId;
     
     setIsSubmitting(true);
@@ -613,23 +700,83 @@ const Order: React.FC = () => {
       }
 
       if (isModifying && modifyOrderId) {
-        // Modify existing order - 기존 주문 취소 후 새 주문 생성
-        const response = await axios.post(`${API_URL}/orders/${modifyOrderId}/modify`, {
+        // 제출 ID 확인 (다른 제출이 이미 진행 중이면 중단)
+        if (orderSubmissionRef.current !== submissionId) {
+          console.log('[예약 변경 요청] 다른 제출이 이미 진행 중입니다. 중단합니다.');
+          setLoading(false);
+          setIsSubmitting(false);
+          return;
+        }
+
+        const changePayload = {
           dinner_type_id: pendingOrderData.dinner_type_id,
           serving_style: pendingOrderData.serving_style,
           delivery_time: pendingOrderData.delivery_time,
           delivery_address: pendingOrderData.delivery_address,
           items: pendingOrderData.items,
-          payment_method: 'card'
-        }, {
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'X-Request-ID': submissionId
-          }
-        });
+          reason: changeReason
+        };
 
-        console.log('[주문 수정] 성공:', response.data);
-        alert('주문이 수정되었습니다. 관리자 승인 후 직원에게 전달됩니다.');
+        let response;
+        try {
+          // 기존 변경 요청을 수정하는 경우 PUT, 새로 생성하는 경우 POST
+          if (isEditingChangeRequest && editRequestId) {
+            response = await axios.put(`${API_URL}/reservations/${modifyOrderId}/change-requests/${editRequestId}`, changePayload, {
+              headers: {
+                'Authorization': `Bearer ${token}`,
+                'X-Request-ID': submissionId
+              }
+            });
+            console.log('[예약 변경 요청 수정] 성공:', response.data);
+            alert('변경 요청이 수정되었습니다. 관리자 승인 전까지는 다시 변경할 수 있습니다.');
+          } else {
+            response = await axios.post(`${API_URL}/reservations/${modifyOrderId}/change-requests`, changePayload, {
+              headers: {
+                'Authorization': `Bearer ${token}`,
+                'X-Request-ID': submissionId // 중복 방지를 위한 헤더
+              }
+            });
+            console.log('[예약 변경 요청] 성공:', response.data);
+            alert('예약 변경 요청이 접수되었습니다. 관리자 승인 후 최종 확정됩니다.');
+          }
+        } catch (err: any) {
+          // 활성 변경 요청이 이미 존재하는 경우 (400 또는 500)
+          if (err.response?.status === 400 || err.response?.status === 500) {
+            const errorMessage = err.response?.data?.message || err.response?.data?.error || '';
+            if (errorMessage.includes('처리 중인 예약 변경 요청이 이미 존재합니다') || 
+                errorMessage.includes('이미 존재합니다')) {
+              alert('이미 처리 중인 예약 변경 요청이 있습니다.\n주문 목록에서 변경 요청 상태를 확인해주세요.');
+              setLoading(false);
+              setIsSubmitting(false);
+              setShowOrderConfirmation(false);
+              setOrderPassword('');
+              orderSubmissionRef.current = null;
+              navigate('/orders');
+              return;
+            }
+            // 기타 클라이언트 에러 (400)는 사용자에게 표시
+            if (err.response?.status === 400) {
+              const errorMsg = errorMessage || '예약 변경 요청 생성에 실패했습니다.';
+              alert(errorMsg);
+              setLoading(false);
+              setIsSubmitting(false);
+              setShowOrderConfirmation(false);
+              setOrderPassword('');
+              orderSubmissionRef.current = null;
+              return;
+            }
+          }
+          throw err;
+        }
+
+        // 제출 ID 확인 (다른 제출이 이미 완료되었으면 중단)
+        if (orderSubmissionRef.current !== submissionId) {
+          console.log('[예약 변경 요청] 다른 제출이 이미 완료되었습니다. 중단합니다.');
+          setLoading(false);
+          setIsSubmitting(false);
+          return;
+        }
+
         setLoading(false);
         setIsSubmitting(false);
         setShowOrderConfirmation(false);
@@ -637,6 +784,8 @@ const Order: React.FC = () => {
         setPendingOrderData(null);
         setAgreeCardUse(false);
         setAgreePolicy(false);
+        setChangeReason('');
+        orderSubmissionRef.current = null;
         navigate('/orders');
       } else {
         // Create new order - 한 번만 호출되도록 보장
@@ -710,13 +859,24 @@ const Order: React.FC = () => {
         setAgreeCardUse(false);
         setAgreePolicy(false);
         
+        // 할인 정보 확인 및 표시
+        const loyaltyDiscountApplied = response.data.loyalty_discount_applied;
+        let successMessage = '주문이 접수되었습니다. 관리자 승인 후 직원에게 전달됩니다.';
+        
+        if (loyaltyDiscountApplied) {
+          const originalPrice = response.data.original_price;
+          const discountAmount = response.data.discount_amount;
+          const deliveredOrdersCount = response.data.delivered_orders_count;
+          successMessage = `주문이 접수되었습니다.\n\n🎉 할인 혜택이 적용되었습니다!\n배달 완료 ${deliveredOrdersCount}회 달성으로 10% 할인이 적용되었습니다.\n원래 가격: ${originalPrice?.toLocaleString()}원\n할인 금액: ${discountAmount?.toLocaleString()}원\n최종 가격: ${response.data.total_price?.toLocaleString()}원\n\n관리자 승인 후 직원에게 전달됩니다.`;
+        }
+        
         // 주문 생성 성공 후 즉시 리다이렉트하여 추가 호출 방지
         if (orderId) {
           // 제출 ID를 null로 설정하여 추가 제출 완전 차단
           orderSubmissionRef.current = null;
           setIsSubmitting(false);
           setLoading(false);
-          alert('주문이 접수되었습니다. 관리자 승인 후 직원에게 전달됩니다.');
+          alert(successMessage);
           navigate(`/delivery/${orderId}`, { replace: true });
         } else {
           // orderId가 없어도 주문은 성공했을 수 있으므로 주문 목록으로 이동
@@ -724,7 +884,7 @@ const Order: React.FC = () => {
           orderSubmissionRef.current = null;
           setIsSubmitting(false);
           setLoading(false);
-          alert('주문이 접수되었습니다. 관리자 승인 후 직원에게 전달됩니다.');
+          alert(successMessage);
           navigate('/orders', { replace: true });
         }
       }
@@ -741,6 +901,7 @@ const Order: React.FC = () => {
       orderSubmissionRef.current = null;
       setLoading(false);
       setIsSubmitting(false);
+      setShowOrderConfirmation(false);
       
       if (err.response) {
         const status = err.response.status;
@@ -788,33 +949,31 @@ const Order: React.FC = () => {
 
   return (
     <div className="order-page">
-      <TopLogo />
+      <TopLogo showBackButton={true} />
 
-      <div className="container">
-        <div style={{ marginBottom: '20px' }}>
-          <button onClick={() => navigate('/')} className="btn btn-secondary">
-            ← 홈으로
-          </button>
-        </div>
-        <h2>{isModifying ? '주문 수정' : '주문하기'}</h2>
-
-        <div className="voice-section">
-          <button
-            type="button"
-            onClick={startVoiceRecognition}
-            className={`btn ${isListening ? 'btn-listening' : 'btn-primary'}`}
-            disabled={isListening}
+        <div className="container">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '20px' }}>
+          <button 
+            onClick={() => navigate(-1)} 
+            className="btn btn-secondary"
+            style={{ padding: '8px 16px' }}
           >
-            {isListening ? '🎤 듣는 중...' : '🎤 음성으로 주문하기'}
+            ← 뒤로가기
           </button>
-          {transcript && (
-            <div className="voice-transcript">
-              인식된 내용: {transcript}
-            </div>
-          )}
+          <h2 style={{ margin: 0 }}>{isModifying ? '예약 변경 요청' : '주문하기'}</h2>
         </div>
+        {isModifying && (
+          <div className="info-banner warning" style={{ marginBottom: '16px' }}>
+            배달 3일 전까지는 수수료 없이 변경할 수 있으며, 3~1일 전에는 30,000원 변경 수수료가 부과됩니다.
+            배달 1일 전 00:00 이후에는 변경이 불가합니다.
+          </div>
+        )}
 
-        <form onSubmit={handleSubmit} className="order-form">
+        <form onSubmit={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          handleSubmit(e);
+        }} className="order-form">
           <div className="form-group">
             <label>디너 선택</label>
             <div className="dinner-grid">
@@ -1053,6 +1212,22 @@ const Order: React.FC = () => {
                 )}
               </div>
 
+          {isModifying && (
+            <div className="form-group">
+              <label>예약 변경 사유</label>
+              <textarea
+                value={changeReason}
+                onChange={(e) => setChangeReason(e.target.value)}
+                rows={3}
+                placeholder="변경을 원하는 이유를 작성해주세요 (예: 인원 증가, 메뉴 조정 등)"
+                style={{ width: '100%', padding: '15px', borderRadius: '8px', border: '1px solid #d4af37' }}
+              />
+              <div style={{ fontSize: '12px', color: '#ccc', marginTop: '6px' }}>
+                요청 사유는 관리자 검토용으로 전달됩니다. 5자 이상 입력해주세요.
+              </div>
+            </div>
+          )}
+
               <div className="total-price">
                 <h3>총 가격</h3>
                 <div className="amount">{calculateTotal().toLocaleString()}원</div>
@@ -1201,6 +1376,17 @@ const Order: React.FC = () => {
                   })}
                 </div>
               </div>
+              {isModifying && (
+                <div style={{ marginBottom: '15px' }}>
+                  <strong>변경 사유:</strong>
+                  <div style={{ marginTop: '8px', whiteSpace: 'pre-wrap' }}>
+                    {changeReason || '사유가 입력되지 않았습니다.'}
+                  </div>
+                  <div className="info-banner warning" style={{ marginTop: '10px' }}>
+                    관리자 승인 시 변경 수수료와 차액 결제/환불이 자동으로 계산됩니다.
+                  </div>
+                </div>
+              )}
               <div style={{
                 paddingTop: '15px',
                 borderTop: '2px solid #d4af37',
@@ -1276,7 +1462,7 @@ const Order: React.FC = () => {
               <button
                 className="btn btn-primary"
                 onClick={handleConfirmOrder}
-                disabled={!orderPassword || loading || !agreeCardUse || !agreePolicy}
+                disabled={!orderPassword || loading || !agreeCardUse || !agreePolicy || (isModifying && (!changeReason || changeReason.trim().length < 5))}
                 style={{ flex: 1 }}
               >
                 {loading ? '주문 처리 중...' : '주문 확정'}

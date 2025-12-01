@@ -17,6 +17,7 @@ yarn-error.log*
 dist/
 build/
 client/build/
+server-java/src/main/resources/static/static/
 
 # IDE
 .DS_Store
@@ -41,13 +42,8 @@ server-java/data/
 *.tmp
 *.bak
 classdiagramcode.txt
-
-# Python / STT service
-stt-service/.venv/
-stt-service/tmp/
-stt-service/stt-service.log
-stt-service/__pycache__/
-
+*진행상황.txt
+*진행상황*.txt
 
 # Old server (Node.js - replaced by Java)
 # server/ 폴더는 삭제됨

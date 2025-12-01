@@ -1,6 +1,8 @@
 package com.mrdabak.dinnerservice.config;
 
 import com.mrdabak.dinnerservice.model.Order;
+import com.mrdabak.dinnerservice.model.OrderChangeRequest;
+import com.mrdabak.dinnerservice.model.OrderChangeRequestItem;
 import com.mrdabak.dinnerservice.model.OrderItem;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.orm.jpa.EntityManagerFactoryBuilder;
@@ -69,7 +71,7 @@ public class OrderDatabaseConfig {
 
         return builder
             .dataSource(dataSource)
-            .packages(Order.class, OrderItem.class)
+            .packages(Order.class, OrderItem.class, OrderChangeRequest.class, OrderChangeRequestItem.class)
             .persistenceUnit("order")
             .properties(properties)
             .build();

@@ -19,6 +19,7 @@ import AdminInventoryManagement from './pages/AdminInventoryManagement';
 import AdminAccountManagement from './pages/AdminAccountManagement';
 import AdminApprovalManagement from './pages/AdminApprovalManagement';
 import AdminScheduleManagement from './pages/AdminScheduleManagement';
+import AdminReservationChangeRequests from './pages/AdminReservationChangeRequests';
 import EmployeeOrderManagement from './pages/EmployeeOrderManagement';
 import EmployeeInventoryManagement from './pages/EmployeeInventoryManagement';
 import ScheduleCalendar from './pages/ScheduleCalendar';
@@ -130,6 +131,14 @@ function App() {
             element={
               <PrivateRoute requireRole="admin">
                 <AdminApprovalManagement />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/admin/change-requests"
+            element={
+              <PrivateRoute requireRole="admin">
+                <AdminReservationChangeRequests />
               </PrivateRoute>
             }
           />

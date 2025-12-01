@@ -273,3 +273,64 @@
   border-radius: 10px;
   font-size: 14px;
 }
+
+.change-request-card {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.change-request-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.change-request-body {
+  font-size: 14px;
+  color: #ddd;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.change-status-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.status-approved {
+  background: rgba(76, 175, 80, 0.15);
+  border: 1px solid rgba(76, 175, 80, 0.4);
+  color: #4caf50;
+}
+
+.status-rejected {
+  background: rgba(211, 47, 47, 0.1);
+  border: 1px solid rgba(211, 47, 47, 0.4);
+  color: var(--error);
+}
+
+.status-warning {
+  background: rgba(255, 193, 7, 0.1);
+  border: 1px solid rgba(255, 193, 7, 0.4);
+  color: #ffb300;
+}
+
+.change-delta {
+  font-weight: 600;
+  margin-top: 6px;
+}
+
+.change-delta.charge {
+  color: #ff7043;
+}
+
+.change-delta.refund {
+  color: #4caf50;
+}

@@ -41,6 +41,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")
                 .requestMatchers("/api/employee/**").hasAnyRole("ADMIN", "EMPLOYEE")
                 .requestMatchers("/api/orders/**").authenticated()  // 인증 필요
+                .requestMatchers("/api/reservations/**", "/api/change-requests/**").authenticated()
                 .requestMatchers("/static/**", "/*.js", "/*.css", "/*.json", "/*.ico", "/*.png", "/*.jpg", "/*.svg", "/*.woff", "/*.woff2", "/*.ttf", "/*.eot").permitAll()  // 정적 리소스 허용
                 .requestMatchers("/", "/login", "/register", "/order", "/orders", "/profile", "/delivery/**", "/admin", "/employee").permitAll()  // 프론트엔드 라우트 허용
                 .anyRequest().permitAll()  // 나머지는 모두 허용 (프론트엔드 라우팅)

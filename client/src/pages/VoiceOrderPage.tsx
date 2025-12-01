@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import TopLogo from '../components/TopLogo';
 import './VoiceOrder.css';
@@ -40,24 +40,124 @@ const VoiceOrderPage: React.FC = () => {
   const [textInput, setTextInput] = useState<string>('');
   const [error, setError] = useState<string>('');
   const [confirmation, setConfirmation] = useState<string | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
-  const silenceStartRef = useRef<number | null>(null);
+  const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
+  const recognitionRef = useRef<SpeechRecognition | null>(null);
+  const synthesisRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const lastSpokenMessageIdRef = useRef<string>('');
+
+  // TTS (Text-to-Speech) - 상담원 음성 재생
+  const speakText = useCallback((text: string) => {
+    if (!text || text.trim().length === 0) {
+      return;
+    }
+
+    if (!('speechSynthesis' in window)) {
+      console.warn('이 브라우저는 음성 합성을 지원하지 않습니다.');
+      return;
+    }
+
+    try {
+      // 이전 재생 중지
+      window.speechSynthesis.cancel();
+
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = 'ko-KR';
+      utterance.rate = 1.0; // 말하는 속도 (0.1 ~ 10)
+      utterance.pitch = 1.0; // 음성 높이 (0 ~ 2)
+      utterance.volume = 1.0; // 볼륨 (0 ~ 1)
+
+      // 한국어 음성 선택 (음성 목록이 로드될 때까지 대기)
+      const selectKoreanVoice = () => {
+        try {
+          const voices = window.speechSynthesis.getVoices();
+          // 한국어 음성 찾기 (여성 목소리 우선)
+          const koreanVoices = voices.filter(voice => 
+            voice.lang.startsWith('ko') || voice.lang.includes('Korean')
+          );
+          
+          if (koreanVoices.length > 0) {
+            // 여성 목소리 우선 선택
+            const femaleVoice = koreanVoices.find(voice => 
+              voice.name.toLowerCase().includes('female') ||
+              voice.name.toLowerCase().includes('여성')
+            );
+            utterance.voice = femaleVoice || koreanVoices[0];
+          }
+        } catch (err) {
+          console.warn('음성 선택 오류:', err);
+        }
+      };
+
+      // 음성 목록이 이미 로드되어 있으면 바로 선택
+      if (window.speechSynthesis.getVoices().length > 0) {
+        selectKoreanVoice();
+      } else {
+        // 음성 목록 로드 대기
+        window.speechSynthesis.onvoiceschanged = () => {
+          selectKoreanVoice();
+          window.speechSynthesis.onvoiceschanged = null;
+        };
+      }
+
+      utterance.onstart = () => {
+        setIsSpeaking(true);
+      };
+
+      utterance.onend = () => {
+        setIsSpeaking(false);
+        synthesisRef.current = null;
+      };
+
+      utterance.onerror = (event) => {
+        // TTS 오류를 조용히 처리 (너무 많은 로그 방지)
+        console.warn('TTS 재생 오류:', event.error);
+        setIsSpeaking(false);
+        synthesisRef.current = null;
+      };
+
+      synthesisRef.current = utterance;
+      window.speechSynthesis.speak(utterance);
+    } catch (err) {
+      console.error('TTS 초기화 오류:', err);
+      setIsSpeaking(false);
+    }
+  }, []);
 
   useEffect(() => {
     startSession();
     return () => {
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-        mediaRecorderRef.current.stop();
+      if (recognitionRef.current) {
+        recognitionRef.current.stop();
+        recognitionRef.current = null;
       }
-      if (audioContextRef.current) {
-        audioContextRef.current.close().catch(() => undefined);
-        audioContextRef.current = null;
+      if (synthesisRef.current) {
+        window.speechSynthesis.cancel();
+        synthesisRef.current = null;
       }
     };
   }, []);
+
+  // 상담원 메시지가 추가될 때마다 자동으로 음성 재생
+  useEffect(() => {
+    if (messages.length === 0) return;
+    
+    const lastMessage = messages[messages.length - 1];
+    
+    // 상담원 메시지이고, 아직 재생하지 않은 메시지인 경우
+    if (
+      lastMessage.role === 'assistant' &&
+      lastMessage.id !== lastSpokenMessageIdRef.current &&
+      lastMessage.content &&
+      !isSpeaking &&
+      !recording
+    ) {
+      lastSpokenMessageIdRef.current = lastMessage.id;
+      // 약간의 지연을 두어 메시지가 완전히 렌더링된 후 재생
+      setTimeout(() => {
+        speakText(lastMessage.content);
+      }, 300);
+    }
+  }, [messages, isSpeaking, recording, speakText]);
 
   const authHeaders = () => {
     const token = localStorage.getItem('token');
@@ -75,8 +175,11 @@ const VoiceOrderPage: React.FC = () => {
         { headers: authHeaders() }
       );
       setSessionId(response.data.sessionId);
-      setMessages(response.data.messages || []);
+      const initialMessages = response.data.messages || [];
+      setMessages(initialMessages);
       setSummary(response.data.summary || null);
+      
+      // 초기 인사 메시지는 useEffect에서 자동으로 음성 재생됨
     } catch (err: any) {
       console.error(err);
       setError(
@@ -123,6 +226,8 @@ const VoiceOrderPage: React.FC = () => {
         return [...replaced, response.data.agentMessage];
       });
       setSummary(response.data.summary);
+      
+      // 상담원 응답은 useEffect에서 자동으로 음성 재생됨
     } catch (err: any) {
       console.error(err);
       setMessages((prev) => prev.filter((message) => message.id !== tempId));
@@ -135,115 +240,116 @@ const VoiceOrderPage: React.FC = () => {
     }
   };
 
-  const SILENCE_THRESHOLD = 0.015;
-  const SILENCE_DURATION_MS = 1500;
+  // Web Speech API 지원 확인
+  const isSpeechRecognitionAvailable = () => {
+    return (
+      'SpeechRecognition' in window ||
+      'webkitSpeechRecognition' in window
+    );
+  };
 
-  const cleanupAudioGraph = () => {
-    silenceStartRef.current = null;
-    if (analyserRef.current) {
-      analyserRef.current.disconnect();
-      analyserRef.current = null;
-    }
-    if (audioContextRef.current) {
-      audioContextRef.current.close().catch(() => undefined);
-      audioContextRef.current = null;
+  const stopSpeaking = () => {
+    if (window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+      setIsSpeaking(false);
+      synthesisRef.current = null;
     }
   };
 
   const startRecording = async () => {
     if (!sessionId) return;
+    
+    // Web Speech API 지원 확인
+    if (!isSpeechRecognitionAvailable()) {
+      setError('이 브라우저는 음성 인식을 지원하지 않습니다. Chrome, Edge, Safari를 사용해주세요.');
+      return;
+    }
+
     try {
       setError('');
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      audioChunksRef.current = [];
-      recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
-        }
-      };
-      recorder.onstop = () => {
-        setRecording(false);
-        stream.getTracks().forEach((track) => track.stop());
-        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-        sendAudio(blob);
-      };
-      recorder.start();
-
-      const audioContext = new AudioContext();
-      const source = audioContext.createMediaStreamSource(stream);
-      const analyser = audioContext.createAnalyser();
-      analyser.fftSize = 2048;
-      source.connect(analyser);
-      audioContextRef.current = audioContext;
-      analyserRef.current = analyser;
-      const dataArray = new Uint8Array(analyser.fftSize);
-
-      const detectSilence = () => {
-        if (!mediaRecorderRef.current || mediaRecorderRef.current.state !== 'recording') {
-          cleanupAudioGraph();
-          return;
-        }
-        analyser.getByteTimeDomainData(dataArray);
-        let sumSquares = 0;
-        for (let i = 0; i < dataArray.length; i += 1) {
-          const centered = (dataArray[i] - 128) / 128;
-          sumSquares += centered * centered;
-        }
-        const rms = Math.sqrt(sumSquares / dataArray.length);
-        if (rms < SILENCE_THRESHOLD) {
-          if (silenceStartRef.current === null) {
-            silenceStartRef.current = performance.now();
-          } else if (performance.now() - silenceStartRef.current > SILENCE_DURATION_MS) {
-            stopRecording();
-            return;
-          }
-        } else {
-          silenceStartRef.current = null;
-        }
-        requestAnimationFrame(detectSilence);
-      };
-      requestAnimationFrame(detectSilence);
-
-      mediaRecorderRef.current = recorder;
-      setRecording(true);
       setConfirmation(null);
-    } catch (err) {
+
+      // SpeechRecognition 초기화
+      const SpeechRecognition =
+        (window as any).SpeechRecognition ||
+        (window as any).webkitSpeechRecognition;
+      
+      const recognition = new SpeechRecognition();
+      recognition.lang = 'ko-KR';
+      recognition.continuous = true; // 연속 인식 모드
+      recognition.interimResults = true; // 중간 결과도 받기
+
+      let finalTranscript = '';
+
+      recognition.onstart = () => {
+        setRecording(true);
+        finalTranscript = '';
+        // 녹음 시작 시 상담원 음성 중지
+        stopSpeaking();
+      };
+
+      recognition.onresult = (event: SpeechRecognitionEvent) => {
+        let interimTranscript = '';
+        
+        // resultIndex가 타입에 없을 수 있으므로 안전하게 처리
+        const resultIndex = (event as any).resultIndex ?? 0;
+        for (let i = resultIndex; i < event.results.length; i++) {
+          const transcript = event.results[i][0].transcript;
+          if (event.results[i].isFinal) {
+            finalTranscript += transcript + ' ';
+          } else {
+            interimTranscript += transcript;
+          }
+        }
+        
+        // 실시간으로 화면에 표시 (선택사항)
+        if (interimTranscript) {
+          console.log('인식 중:', interimTranscript);
+        }
+      };
+
+      recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
+        console.error('Speech recognition error:', event.error);
+        setRecording(false);
+        
+        if (event.error === 'no-speech') {
+          setError('음성이 감지되지 않았습니다. 다시 시도해주세요.');
+        } else if (event.error === 'audio-capture') {
+          setError('마이크를 찾을 수 없습니다. 마이크 연결을 확인해주세요.');
+        } else if (event.error === 'not-allowed') {
+          setError('마이크 권한이 필요합니다. 브라우저 설정을 확인해주세요.');
+        } else {
+          setError('음성 인식 중 오류가 발생했습니다: ' + event.error);
+        }
+      };
+
+      recognition.onend = async () => {
+        setRecording(false);
+        
+        // 최종 결과가 있으면 서버로 전송
+        if (finalTranscript.trim()) {
+          await sendUtterance(finalTranscript.trim());
+        } else if (!error) {
+          // 에러 메시지가 설정되지 않았다면
+          setError('음성이 감지되지 않았습니다. 다시 시도해주세요.');
+        }
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+    } catch (err: any) {
       console.error(err);
-      setError('마이크 권한이 필요합니다. 브라우저 설정을 확인해주세요.');
+      setError('음성 인식을 시작할 수 없습니다. 브라우저를 확인해주세요.');
+      setRecording(false);
     }
   };
 
   const stopRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
-      cleanupAudioGraph();
-      mediaRecorderRef.current.stop();
+    if (recognitionRef.current) {
+      recognitionRef.current.stop();
+      recognitionRef.current = null;
     }
-  };
-
-  const sendAudio = async (blob: Blob) => {
-    if (!sessionId) return;
-    try {
-      setLoading(true);
-      setError('');
-      const formData = new FormData();
-      formData.append('sessionId', sessionId);
-      formData.append('file', new File([blob], 'voice-command.webm', { type: blob.type }));
-      const response = await axios.post(`${API_URL}/voice-orders/transcribe`, formData, {
-        headers: {
-          ...authHeaders(),
-          'Content-Type': 'multipart/form-data',
-        },
-      });
-      const text = response.data.text;
-      await sendUtterance(text);
-    } catch (err: any) {
-      console.error(err);
-      setError(err.response?.data?.error || '음성 인식에 실패했습니다.');
-    } finally {
-      setLoading(false);
-      cleanupAudioGraph();
-    }
+    setRecording(false);
   };
 
   const handleConfirm = async () => {
@@ -267,6 +373,8 @@ const VoiceOrderPage: React.FC = () => {
           timestamp: new Date().toISOString(),
         },
       ]);
+      
+      // 주문 확인 메시지는 useEffect에서 자동으로 음성 재생됨
     } catch (err: any) {
       console.error(err);
       setError(err.response?.data?.error || '주문 확정에 실패했습니다.');
@@ -343,6 +451,15 @@ const VoiceOrderPage: React.FC = () => {
             >
               {recording ? '■ 녹음 중지' : '🎙️ 음성 녹음'}
             </button>
+            {isSpeaking && (
+              <button
+                className="btn btn-secondary"
+                onClick={stopSpeaking}
+                title="상담원 음성 중지"
+              >
+                🔊 음성 중지
+              </button>
+            )}
             <form onSubmit={handleTextSubmit} className="text-input-form">
               <input
                 type="text"
@@ -357,7 +474,7 @@ const VoiceOrderPage: React.FC = () => {
           </div>
 
           <div className="examples">
-            <p className="muted">예시 발화: “맛있는 디너 추천해 주세요”, “샴페인 축제 디너 디럭스로 바꿀게요”, “바게트빵 6개로 늘려 주세요”</p>
+            <p className="muted">예시 발화: "맛있는 디너 추천해 주세요", "샴페인 축제 디너 디럭스로 바꿀게요", "바게트빵 6개로 늘려 주세요"</p>
           </div>
         </section>
 
@@ -400,6 +517,21 @@ const VoiceOrderPage: React.FC = () => {
             ) : (
               <p className="muted tiny">모든 필수 정보가 채워졌습니다.</p>
             )}
+            {summary?.readyForConfirmation && (
+              <div className="confirmation-notice" style={{
+                padding: '12px',
+                marginTop: '12px',
+                marginBottom: '12px',
+                backgroundColor: '#fff3cd',
+                border: '1px solid #ffc107',
+                borderRadius: '8px',
+                color: '#856404',
+                fontSize: '14px',
+                textAlign: 'center'
+              }}>
+                주문 확정 버튼을 눌러 주문을 확정해주세요
+              </div>
+            )}
             <button
               className="btn btn-primary confirm-button"
               onClick={handleConfirm}
@@ -415,5 +547,4 @@ const VoiceOrderPage: React.FC = () => {
 };
 
 export default VoiceOrderPage;
-
 

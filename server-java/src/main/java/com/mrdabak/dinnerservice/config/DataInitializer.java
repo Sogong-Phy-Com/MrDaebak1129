@@ -192,15 +192,15 @@ public class DataInitializer implements CommandLineRunner {
 
         // Insert menu items
         System.out.println("[DataInitializer] Inserting menu items...");
-        MenuItem wine = new MenuItem(null, "와인", "Wine", 15000, "drink");
-        MenuItem champagneItem = new MenuItem(null, "샴페인", "Champagne", 50000, "drink");
-        MenuItem coffee = new MenuItem(null, "커피", "Coffee", 5000, "drink");
-        MenuItem steak = new MenuItem(null, "스테이크", "Steak", 35000, "food");
-        MenuItem salad = new MenuItem(null, "샐러드", "Salad", 12000, "food");
-        MenuItem eggs = new MenuItem(null, "에그 스크램블", "Scrambled Eggs", 8000, "food");
-        MenuItem bacon = new MenuItem(null, "베이컨", "Bacon", 10000, "food");
-        MenuItem bread = new MenuItem(null, "빵", "Bread", 5000, "food");
-        MenuItem baguette = new MenuItem(null, "바게트빵", "Baguette", 6000, "food");
+        MenuItem wine = createMenuItem("와인", "Wine", 15000, "drink");
+        MenuItem champagneItem = createMenuItem("샴페인", "Champagne", 50000, "drink");
+        MenuItem coffee = createMenuItem("커피", "Coffee", 5000, "drink");
+        MenuItem steak = createMenuItem("스테이크", "Steak", 35000, "food");
+        MenuItem salad = createMenuItem("샐러드", "Salad", 12000, "food");
+        MenuItem eggs = createMenuItem("에그 스크램블", "Scrambled Eggs", 8000, "food");
+        MenuItem bacon = createMenuItem("베이컨", "Bacon", 10000, "food");
+        MenuItem bread = createMenuItem("빵", "Bread", 5000, "food");
+        MenuItem baguette = createMenuItem("바게트빵", "Baguette", 6000, "food");
         
         wine = menuItemRepository.save(wine);
         champagneItem = menuItemRepository.save(champagneItem);
@@ -213,13 +213,13 @@ public class DataInitializer implements CommandLineRunner {
         baguette = menuItemRepository.save(baguette);
 
         // Insert dinner types
-        DinnerType valentine = new DinnerType(null, "발렌타인 디너", "Valentine Dinner", 60000,
+        DinnerType valentine = createDinnerType("발렌타인 디너", "Valentine Dinner", 60000,
                 "와인과 스테이크가 하트 모양 접시와 큐피드 장식과 함께 제공");
-        DinnerType french = new DinnerType(null, "프렌치 디너", "French Dinner", 70000,
+        DinnerType french = createDinnerType("프렌치 디너", "French Dinner", 70000,
                 "커피, 와인, 샐러드, 스테이크 제공");
-        DinnerType english = new DinnerType(null, "잉글리시 디너", "English Dinner", 65000,
+        DinnerType english = createDinnerType("잉글리시 디너", "English Dinner", 65000,
                 "에그 스크램블, 베이컨, 빵, 스테이크 제공");
-        DinnerType champagneDinner = new DinnerType(null, "샴페인 축제 디너", "Champagne Feast Dinner", 120000,
+        DinnerType champagneDinner = createDinnerType("샴페인 축제 디너", "Champagne Feast Dinner", 120000,
                 "2인 식사, 샴페인 1병, 바게트빵 4개, 커피 포트 1개, 와인, 스테이크");
         
         valentine = dinnerTypeRepository.save(valentine);
@@ -228,24 +228,24 @@ public class DataInitializer implements CommandLineRunner {
         champagneDinner = dinnerTypeRepository.save(champagneDinner);
 
         // Insert dinner menu items
-        dinnerMenuItemRepository.save(new DinnerMenuItem(null, valentine.getId(), wine.getId(), 1));
-        dinnerMenuItemRepository.save(new DinnerMenuItem(null, valentine.getId(), steak.getId(), 1));
+        dinnerMenuItemRepository.save(createDinnerMenuItem(valentine.getId(), wine.getId(), 1));
+        dinnerMenuItemRepository.save(createDinnerMenuItem(valentine.getId(), steak.getId(), 1));
 
-        dinnerMenuItemRepository.save(new DinnerMenuItem(null, french.getId(), coffee.getId(), 1));
-        dinnerMenuItemRepository.save(new DinnerMenuItem(null, french.getId(), wine.getId(), 1));
-        dinnerMenuItemRepository.save(new DinnerMenuItem(null, french.getId(), salad.getId(), 1));
-        dinnerMenuItemRepository.save(new DinnerMenuItem(null, french.getId(), steak.getId(), 1));
+        dinnerMenuItemRepository.save(createDinnerMenuItem(french.getId(), coffee.getId(), 1));
+        dinnerMenuItemRepository.save(createDinnerMenuItem(french.getId(), wine.getId(), 1));
+        dinnerMenuItemRepository.save(createDinnerMenuItem(french.getId(), salad.getId(), 1));
+        dinnerMenuItemRepository.save(createDinnerMenuItem(french.getId(), steak.getId(), 1));
 
-        dinnerMenuItemRepository.save(new DinnerMenuItem(null, english.getId(), eggs.getId(), 1));
-        dinnerMenuItemRepository.save(new DinnerMenuItem(null, english.getId(), bacon.getId(), 1));
-        dinnerMenuItemRepository.save(new DinnerMenuItem(null, english.getId(), bread.getId(), 1));
-        dinnerMenuItemRepository.save(new DinnerMenuItem(null, english.getId(), steak.getId(), 1));
+        dinnerMenuItemRepository.save(createDinnerMenuItem(english.getId(), eggs.getId(), 1));
+        dinnerMenuItemRepository.save(createDinnerMenuItem(english.getId(), bacon.getId(), 1));
+        dinnerMenuItemRepository.save(createDinnerMenuItem(english.getId(), bread.getId(), 1));
+        dinnerMenuItemRepository.save(createDinnerMenuItem(english.getId(), steak.getId(), 1));
 
-        dinnerMenuItemRepository.save(new DinnerMenuItem(null, champagneDinner.getId(), champagneItem.getId(), 1));
-        dinnerMenuItemRepository.save(new DinnerMenuItem(null, champagneDinner.getId(), baguette.getId(), 4));
-        dinnerMenuItemRepository.save(new DinnerMenuItem(null, champagneDinner.getId(), coffee.getId(), 1));
-        dinnerMenuItemRepository.save(new DinnerMenuItem(null, champagneDinner.getId(), wine.getId(), 1));
-        dinnerMenuItemRepository.save(new DinnerMenuItem(null, champagneDinner.getId(), steak.getId(), 1));
+        dinnerMenuItemRepository.save(createDinnerMenuItem(champagneDinner.getId(), champagneItem.getId(), 1));
+        dinnerMenuItemRepository.save(createDinnerMenuItem(champagneDinner.getId(), baguette.getId(), 4));
+        dinnerMenuItemRepository.save(createDinnerMenuItem(champagneDinner.getId(), coffee.getId(), 1));
+        dinnerMenuItemRepository.save(createDinnerMenuItem(champagneDinner.getId(), wine.getId(), 1));
+        dinnerMenuItemRepository.save(createDinnerMenuItem(champagneDinner.getId(), steak.getId(), 1));
 
         System.out.println("[DataInitializer] Initial data seeded successfully");
         System.out.println("[DataInitializer] Data initialization complete");
@@ -296,9 +296,25 @@ public class DataInitializer implements CommandLineRunner {
             customer.setApprovalStatus("approved");
             customer.setSecurityQuestion("내 어릴적 별명은?");
             customer.setSecurityAnswer("asd");
+            // 테스트용 더미 카드 정보 추가
+            customer.setCardNumber("1234-5678-9012-3456");
+            customer.setCardExpiry("12/25");
+            customer.setCardCvv("123");
+            customer.setCardHolderName(name);
             userRepository.save(customer);
             System.out.println("[DataInitializer] 고객 계정 생성: " + email);
         } else {
+            // 기존 계정에 카드 정보가 없으면 더미 카드 정보 추가
+            userRepository.findByEmail(email).ifPresent(user -> {
+                if (user.getCardNumber() == null || user.getCardNumber().isEmpty()) {
+                    user.setCardNumber("1234-5678-9012-3456");
+                    user.setCardExpiry("12/25");
+                    user.setCardCvv("123");
+                    user.setCardHolderName(user.getName() != null ? user.getName() : "Test User");
+                    userRepository.save(user);
+                    System.out.println("[DataInitializer] 기존 고객 계정에 더미 카드 정보 추가: " + email);
+                }
+            });
             System.out.println("[DataInitializer] 고객 계정이 이미 존재합니다: " + email);
         }
     }
@@ -315,6 +331,11 @@ public class DataInitializer implements CommandLineRunner {
             employee.setApprovalStatus("approved"); // 관리자/직원 계정은 자동 승인
             employee.setSecurityQuestion("내 어릴적 별명은?");
             employee.setSecurityAnswer("asd");
+            // 테스트용 더미 카드 정보 추가
+            employee.setCardNumber("1234-5678-9012-3456");
+            employee.setCardExpiry("12/25");
+            employee.setCardCvv("123");
+            employee.setCardHolderName(name);
             userRepository.save(employee);
         } else {
             // 기존 사용자의 approvalStatus 및 보안 질문 업데이트
@@ -327,6 +348,14 @@ public class DataInitializer implements CommandLineRunner {
                 if (user.getSecurityQuestion() == null || user.getSecurityQuestion().isEmpty()) {
                     user.setSecurityQuestion("내 어릴적 별명은?");
                     user.setSecurityAnswer("asd");
+                    updated = true;
+                }
+                // 카드 정보가 없으면 더미 카드 정보 추가
+                if (user.getCardNumber() == null || user.getCardNumber().isEmpty()) {
+                    user.setCardNumber("1234-5678-9012-3456");
+                    user.setCardExpiry("12/25");
+                    user.setCardCvv("123");
+                    user.setCardHolderName(user.getName() != null ? user.getName() : "Test User");
                     updated = true;
                 }
                 if (updated) {
@@ -345,6 +374,32 @@ public class DataInitializer implements CommandLineRunner {
             }
         }
         return false;
+    }
+    
+    private MenuItem createMenuItem(String name, String nameEn, Integer price, String category) {
+        MenuItem item = new MenuItem();
+        item.setName(name);
+        item.setNameEn(nameEn);
+        item.setPrice(price);
+        item.setCategory(category);
+        return item;
+    }
+    
+    private DinnerType createDinnerType(String name, String nameEn, Integer basePrice, String description) {
+        DinnerType type = new DinnerType();
+        type.setName(name);
+        type.setNameEn(nameEn);
+        type.setBasePrice(basePrice);
+        type.setDescription(description);
+        return type;
+    }
+    
+    private DinnerMenuItem createDinnerMenuItem(Long dinnerTypeId, Long menuItemId, Integer quantity) {
+        DinnerMenuItem item = new DinnerMenuItem();
+        item.setDinnerTypeId(dinnerTypeId);
+        item.setMenuItemId(menuItemId);
+        item.setQuantity(quantity);
+        return item;
     }
 }
 

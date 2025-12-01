@@ -1096,92 +1096,176 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ type: propType }) =
                             }
                             const assignment = workAssignments[dateStr];
                             const tasks = assignment?.tasks || [];
-                            const canChangeStatus = tasks.includes('조리') || tasks.includes('배달');
+                            const hasCookingTask = tasks.includes('조리');
+                            const hasDeliveryTask = tasks.includes('배달');
                             
-                            // 할당받지 않은 작업이면 버튼 비활성화
-                            if (!canChangeStatus) {
+                            // 승인 완료 → 조리 중: 조리원만 가능
+                            if (order.status === 'pending' && order.admin_approval_status === 'APPROVED') {
+                              if (!hasCookingTask) {
+                                return (
+                                  <div style={{ marginTop: '15px' }}>
+                                    <button className="btn btn-secondary" disabled>
+                                      조리 담당 직원만 조리를 시작할 수 있습니다
+                                    </button>
+                                  </div>
+                                );
+                              }
                               return (
-                                <div style={{ marginTop: '15px' }}>
-                                  <button className="btn btn-secondary" disabled>
-                                    할당되지 않은 작업입니다
+                                <div style={{ marginTop: '15px', display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                                  <button
+                                    className="btn btn-primary"
+                                    onClick={async () => {
+                                      try {
+                                        const headers = getAuthHeaders();
+                                        
+                                        // 즉시 로컬 상태 업데이트하여 UI에 반영
+                                        setOrders(prevOrders => 
+                                          prevOrders.map(o => 
+                                            o.id === order.id ? { ...o, status: 'cooking' } : o
+                                          )
+                                        );
+                                        
+                                        await axios.post(`${API_URL}/employee/orders/${order.id}/start-cooking`, {}, { headers });
+                                        
+                                        alert('조리가 시작되었습니다. 재고가 차감되었습니다.');
+                                        
+                                        // 팝업 닫고 주문 캘린더로 돌아가기
+                                        setShowScheduleModal(false);
+                                        setSelectedDate(null);
+                                        setSelectedOrders([]);
+                                        
+                                        // 서버에서 최신 데이터 가져오기 (백그라운드)
+                                        fetchOrders().catch(console.error);
+                                        fetchWorkAssignments().catch(console.error);
+                                      } catch (err: any) {
+                                        // 실패 시 이전 상태로 복원
+                                        setOrders(prevOrders => 
+                                          prevOrders.map(o => 
+                                            o.id === order.id ? { ...o, status: order.status } : o
+                                          )
+                                        );
+                                        alert(err.response?.data?.error || '조리 시작에 실패했습니다.');
+                                      }
+                                    }}
+                                  >
+                                    조리 시작
                                   </button>
                                 </div>
                               );
                             }
                             
-                            const getNextStatus = () => {
-                              if (order.status === 'pending') return 'cooking';
-                              if (order.status === 'cooking') return 'ready';
-                              if (order.status === 'ready') return 'out_for_delivery';
-                              if (order.status === 'out_for_delivery') return 'delivered';
-                              return null;
-                            };
+                            // 조리 중 → 배달 중: 배달원만 가능
+                            if (order.status === 'cooking') {
+                              if (!hasDeliveryTask) {
+                                return (
+                                  <div style={{ marginTop: '15px' }}>
+                                    <button className="btn btn-secondary" disabled>
+                                      배달 담당 직원만 배달을 시작할 수 있습니다
+                                    </button>
+                                  </div>
+                                );
+                              }
+                              return (
+                                <div style={{ marginTop: '15px', display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                                  <button
+                                    className="btn btn-primary"
+                                    onClick={async () => {
+                                      try {
+                                        const headers = getAuthHeaders();
+                                        
+                                        // 즉시 로컬 상태 업데이트하여 UI에 반영
+                                        setOrders(prevOrders => 
+                                          prevOrders.map(o => 
+                                            o.id === order.id ? { ...o, status: 'out_for_delivery' } : o
+                                          )
+                                        );
+                                        
+                                        await axios.post(`${API_URL}/employee/orders/${order.id}/start-delivery`, {}, { headers });
+                                        
+                                        alert('배달이 시작되었습니다.');
+                                        
+                                        // 팝업 닫고 주문 캘린더로 돌아가기
+                                        setShowScheduleModal(false);
+                                        setSelectedDate(null);
+                                        setSelectedOrders([]);
+                                        
+                                        // 서버에서 최신 데이터 가져오기 (백그라운드)
+                                        fetchOrders().catch(console.error);
+                                        fetchWorkAssignments().catch(console.error);
+                                      } catch (err: any) {
+                                        // 실패 시 이전 상태로 복원
+                                        setOrders(prevOrders => 
+                                          prevOrders.map(o => 
+                                            o.id === order.id ? { ...o, status: order.status } : o
+                                          )
+                                        );
+                                        alert(err.response?.data?.error || '배달 시작에 실패했습니다.');
+                                      }
+                                    }}
+                                  >
+                                    배달 시작
+                                  </button>
+                                </div>
+                              );
+                            }
                             
-                            const nextStatus = getNextStatus();
-                            if (!nextStatus) return null;
+                            // 배달 중 → 배달 완료: 조리원 또는 배달원 가능 (요구사항에 따라 조리원이 배달 완료를 누름)
+                            if (order.status === 'out_for_delivery') {
+                              if (!hasCookingTask && !hasDeliveryTask) {
+                                return (
+                                  <div style={{ marginTop: '15px' }}>
+                                    <button className="btn btn-secondary" disabled>
+                                      조리원 또는 배달 담당 직원만 배달 완료를 처리할 수 있습니다
+                                    </button>
+                                  </div>
+                                );
+                              }
+                              return (
+                                <div style={{ marginTop: '15px', display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                                  <button
+                                    className="btn btn-primary"
+                                    onClick={async () => {
+                                      try {
+                                        const headers = getAuthHeaders();
+                                        
+                                        // 즉시 로컬 상태 업데이트하여 UI에 반영
+                                        setOrders(prevOrders => 
+                                          prevOrders.map(o => 
+                                            o.id === order.id ? { ...o, status: 'delivered' } : o
+                                          )
+                                        );
+                                        
+                                        await axios.post(`${API_URL}/employee/orders/${order.id}/complete-delivery`, {}, { headers });
+                                        
+                                        alert('배달이 완료되었습니다.');
+                                        
+                                        // 팝업 닫고 주문 캘린더로 돌아가기
+                                        setShowScheduleModal(false);
+                                        setSelectedDate(null);
+                                        setSelectedOrders([]);
+                                        
+                                        // 서버에서 최신 데이터 가져오기 (백그라운드)
+                                        fetchOrders().catch(console.error);
+                                        fetchWorkAssignments().catch(console.error);
+                                      } catch (err: any) {
+                                        // 실패 시 이전 상태로 복원
+                                        setOrders(prevOrders => 
+                                          prevOrders.map(o => 
+                                            o.id === order.id ? { ...o, status: order.status } : o
+                                          )
+                                        );
+                                        alert(err.response?.data?.error || '배달 완료 처리에 실패했습니다.');
+                                      }
+                                    }}
+                                  >
+                                    배달 완료
+                                  </button>
+                                </div>
+                              );
+                            }
                             
-                            const statusLabels: { [key: string]: string } = {
-                              'cooking': '조리 시작',
-                              'ready': '조리 완료',
-                              'out_for_delivery': '배달 시작',
-                              'delivered': '배달 완료'
-                            };
-                            
-                            return (
-                              <div style={{ marginTop: '15px', display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                                <button
-                                  className="btn btn-primary"
-                                  onClick={async () => {
-                                    try {
-                                      const headers = getAuthHeaders();
-                                      
-                                      // 상태 변경 메시지 표시
-                                      const statusMessages: { [key: string]: string } = {
-                                        'cooking': '조리를 시작합니다',
-                                        'ready': '조리를 완료했습니다',
-                                        'out_for_delivery': '배달을 시작합니다',
-                                        'delivered': '배달을 완료했습니다'
-                                      };
-                                      const message = statusMessages[nextStatus] || '주문 상태가 변경되었습니다';
-                                      
-                                      // 즉시 로컬 상태 업데이트하여 UI에 반영
-                                      setOrders(prevOrders => 
-                                        prevOrders.map(o => 
-                                          o.id === order.id ? { ...o, status: nextStatus } : o
-                                        )
-                                      );
-                                      
-                                      await axios.patch(`${API_URL}/employee/orders/${order.id}/status`, 
-                                        { status: nextStatus }, 
-                                        { headers }
-                                      );
-                                      
-                                      // 팝업 알림 표시
-                                      alert(message);
-                                      
-                                      // 팝업 닫고 주문 캘린더로 돌아가기
-                                      setShowScheduleModal(false);
-                                      setSelectedDate(null);
-                                      setSelectedOrders([]);
-                                      
-                                      // 서버에서 최신 데이터 가져오기 (백그라운드)
-                                      fetchOrders().catch(console.error);
-                                      fetchWorkAssignments().catch(console.error);
-                                    } catch (err: any) {
-                                      // 실패 시 이전 상태로 복원
-                                      setOrders(prevOrders => 
-                                        prevOrders.map(o => 
-                                          o.id === order.id ? { ...o, status: order.status } : o
-                                        )
-                                      );
-                                      alert(err.response?.data?.error || '주문 상태 변경에 실패했습니다.');
-                                    }
-                                  }}
-                                >
-                                  {statusLabels[nextStatus]}
-                                </button>
-                              </div>
-                            );
+                            // 다른 상태에서는 버튼 없음
+                            return null;
                           })()}
                         </div>
                       );
